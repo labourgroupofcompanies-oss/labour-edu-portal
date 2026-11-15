@@ -327,8 +327,9 @@ Use the quick action buttons below or ask me anytime if you need help with a spe
       if (!code && user.schoolId) {
         code = await referralService.getSchoolReferralCode(user.schoolId).catch(() => null);
       }
-      const origin = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SCHOOL_PORTAL_URL) || (typeof window !== 'undefined' ? window.location.origin : 'https://app.labouredu.com');
-      const shareUrl = code ? `${origin}/onboarding?ref=${code}` : `${origin}/onboarding`;
+      const origin = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SCHOOL_PORTAL_URL) || 'https://app.labouredu.com').replace(/\/+$/, '');
+      const cleanCode = code ? encodeURIComponent(String(code).trim()) : '';
+      const shareUrl = cleanCode ? `${origin}/onboarding?ref=${cleanCode}` : `${origin}/onboarding`;
 
       return {
         text: `### 🤝 Refer Other Schools to ${schoolName}

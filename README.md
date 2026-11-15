@@ -25,7 +25,7 @@ Fill in the exact same Supabase credentials you use for your school database:
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key
 VITE_PAYSTACK_PUBLIC_KEY=pk_live_your_paystack_key
-VITE_SCHOOL_PORTAL_URL=https://app.laboureducation.com
+VITE_SCHOOL_PORTAL_URL=https://app.labouredu.com
 ```
 
 ### 4. Start Local Development Server

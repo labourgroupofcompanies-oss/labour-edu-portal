@@ -149,22 +149,40 @@ export default function AgentPortal() {
   };
 
   const getReferralUrl = () => {
-    const code = portalData?.agent?.referralCode || '';
-    const schoolBase = import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com';
-    return `${schoolBase}/onboarding?ref=${code}`;
+    const code = portalData?.agent?.referralCode ? String(portalData.agent.referralCode).trim() : '';
+    const schoolBase = (import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com').replace(/\/+$/, '');
+    return code ? `${schoolBase}/onboarding?ref=${encodeURIComponent(code)}` : `${schoolBase}/onboarding`;
   };
 
   const getDemoUrl = () => {
-    const code = portalData?.agent?.referralCode || '';
-    const schoolBase = import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com';
-    return `${schoolBase}/onboarding?ref=${code}`;
+    return getReferralUrl();
   };
 
   const copyToClipboard = (text, type = 'link') => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(text);
+    const setStatus = () => {
       if (type === 'link') { setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2500); }
+      else if (type === 'demo') { setCopiedDemoLink(true); setTimeout(() => setCopiedDemoLink(false), 2500); }
       else { setCopiedCode(true); setTimeout(() => setCopiedCode(false), 2500); }
+    };
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(setStatus).catch(() => {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setStatus();
+      });
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      setStatus();
     }
   };
 
@@ -645,12 +663,12 @@ export default function AgentPortal() {
                   <i className="fa-solid fa-lock" style={{ marginRight: '6px' }}></i> 60-Day Attribution Lock
                 </div>
                 <p style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#78350f', lineHeight: 1.5 }}>
-                  Headteachers who book a demo through your link are locked to your account for 60 days. Even if they register weeks later, your 50% commission is guaranteed.
+                  Headteachers who join through your link are locked to your account for 60 days. Even if they register weeks later, your 50% commission is guaranteed.
                 </p>
                 <div style={S.copyRow}>
-                  <span style={S.codeText}>{getDemoUrl()}</span>
-                  <button onClick={() => { copyToClipboard(getDemoUrl(), 'demo'); setCopiedDemoLink(true); setTimeout(() => setCopiedDemoLink(false), 2500); }} style={{ ...S.btnPrimary, padding: '6px 12px', fontSize: '12px' }}>
-                    <i className={copiedDemoLink ? 'fa-solid fa-check' : 'fa-solid fa-copy'}></i> {copiedDemoLink ? 'Copied!' : 'Copy Demo Link'}
+                  <span style={S.codeText}>{getReferralUrl()}</span>
+                  <button onClick={() => { copyToClipboard(getReferralUrl(), 'demo'); setCopiedDemoLink(true); setTimeout(() => setCopiedDemoLink(false), 2500); }} style={{ ...S.btnPrimary, padding: '6px 12px', fontSize: '12px' }}>
+                    <i className={copiedDemoLink ? 'fa-solid fa-check' : 'fa-solid fa-copy'}></i> {copiedDemoLink ? 'Copied!' : 'Copy School Onboarding Link'}
                   </button>
                 </div>
               </div>

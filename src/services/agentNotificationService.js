@@ -117,8 +117,9 @@ ${hostUrl}/agent/portal`;
   },
 
   getSchoolOnboardingUrl(code = '') {
-    const base = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SCHOOL_PORTAL_URL) || 'https://app.labouredu.com';
-    return code ? `${base}/onboarding?ref=${encodeURIComponent(code)}` : `${base}/onboarding`;
+    const base = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SCHOOL_PORTAL_URL) || 'https://app.labouredu.com').replace(/\/+$/, '');
+    const cleanCode = String(code || '').trim();
+    return cleanCode ? `${base}/onboarding?ref=${encodeURIComponent(cleanCode)}` : `${base}/onboarding`;
   },
 
   /**
@@ -131,7 +132,6 @@ ${hostUrl}/agent/portal`;
     const portalOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://app.labouredu.com';
     const portalUrl = `${portalOrigin}/agent/portal/${code}`;
     const signupUrl = this.getSchoolOnboardingUrl(code);
-    const demoUrl = `${portalOrigin}/demo?ref=${code}`;
 
     const displayPwd = (password && !password.startsWith('pbkdf2$'))
       ? password
@@ -152,9 +152,8 @@ Hello *${agentName}*, your official partner account is ready.
 📲 *Access Your Partner Dashboard:*
 👉 ${portalUrl}
 
-🔗 *Your Unique Referral Links:*
-• School Registration: ${signupUrl}
-• School Demo Booking: ${demoUrl}
+🔗 *Your Unique Link for New Schools to Join:*
+👉 ${signupUrl}
 
 Share your link or partner code with schools and earn 50% commission on every school's first subscription payment!`;
 
@@ -172,8 +171,6 @@ Share your link or partner code with schools and earn 50% commission on every sc
     const name = agent.fullName || 'Education Representative';
     const code = agent.referralCode || 'PARTNER';
     const regLink = this.getSchoolOnboardingUrl(code);
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.labouredu.com';
-    const demoLink = `${origin}/demo?ref=${code}`;
 
     return [
       {
@@ -193,9 +190,6 @@ I am reaching out from *Labour Educational System*. We help schools in Ghana eli
 
 Use our official partner link below to get started with free priority setup:
 👉 ${regLink}
-
-Or book a 15-minute free school demo here:
-👉 ${demoLink}
 
 Best regards,
 *${name}*
@@ -228,7 +222,7 @@ Link: ${regLink}`
         text: 
 `"Good day Mr./Mrs. [Headteacher Name], my name is ${name}. I am calling regarding Labour Educational Portal. We are currently helping schools in our district automate their end-of-term report cards so teachers don't have to spend sleepless nights doing manual calculations. 
 
-Right now, schools can try the full system during their onboarding term with zero upfront cost. Can I send you a 2-minute video overview on WhatsApp, or can you check out our quick demo link at ${demoLink}?"`
+Right now, schools can try the full system during their onboarding term with zero upfront cost. Can I send you our quick onboarding link on WhatsApp (${regLink})?"`
       }
     ];
   }

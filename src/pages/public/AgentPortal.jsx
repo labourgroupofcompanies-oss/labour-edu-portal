@@ -190,7 +190,7 @@ export default function AgentPortal() {
   const shareOnWhatsApp = () => {
     const link = getReferralUrl();
     const text = encodeURIComponent(
-      `End-of-term report cards shouldn't take teachers weeks of late nights, manual SBA calculations, and handwriting — only to still deal with grading mistakes.\n\nIf your school is tired of the end-of-term rush, you can try a simpler way that generates SBA scores, class positions, and printable terminal reports in minutes (even offline), with your first term completely free and free setup for your staff:\n${link}`
+      `Imagine it is the end of the term.\n\nTeachers are rushing to submit their scores. The headteacher is trying to check the results, correct mistakes and ensure every learner's report is accurate.\n\nOne teacher submits late. Another makes an error. Some scores need to be corrected. Before you realise it, preparing report cards has become a stressful task.\n\nThe question is: Does the end of every term have to be this stressful?\n\nLabour Edu is designed to make this entire process simpler, faster and less stressful for schools.\n\nVisit: ${link}`
     );
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
   };

@@ -179,19 +179,17 @@ Share your link or partner code with schools and earn 50% commission on every sc
         title: '📱 WhatsApp Message (To Headteachers & Proprietors)',
         description: 'Pain-focused, conversational message for school owners and headteachers.',
         text: 
-`Good day Sir/Madam, 👋
+`Imagine it is the end of the term.
 
-Every end of term, teachers spend days and late nights manually calculating SBA scores, ranking students, and writing out report cards — and one small arithmetic error means redoing sheets all over again.
+Teachers are rushing to submit their scores. The headteacher is trying to check the results, correct mistakes and ensure every learner's report is accurate.
 
-If you'd like to take that pressure off your teachers this term, there's a simple system built for Ghanaian schools that handles SBA calculations, class positions, and clean printable terminal reports in minutes (even without internet).
+One teacher submits late. Another makes an error. Some scores need to be corrected. Before you realise it, preparing report cards has become a stressful task.
 
-Your school gets the entire first term free, and the support team uploads your learners and trains your teachers at no cost — so there's zero stress getting started.
+The question is: Does the end of every term have to be this stressful?
 
-You can take a quick look or set up your school here:
-👉 ${regLink}
+Labour Edu is designed to make this entire process simpler, faster and less stressful for schools.
 
-Warm regards,
-*${name}*`
+Visit: ${regLink}`
       },
       {
         id: 'whatsapp_pta_meeting',

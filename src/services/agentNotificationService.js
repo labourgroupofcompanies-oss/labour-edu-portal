@@ -176,54 +176,47 @@ Share your link or partner code with schools and earn 50% commission on every sc
     return [
       {
         id: 'whatsapp_quick_pitch',
-        title: '📱 WhatsApp Quick Pitch (To Headteachers & Proprietors)',
-        description: 'Send this to school owners and headteachers on WhatsApp.',
+        title: '📱 WhatsApp Message (To Headteachers & Proprietors)',
+        description: 'Pain-focused, conversational message for school owners and headteachers.',
         text: 
 `Good day Sir/Madam, 👋
 
-I am reaching out from *Labour Educational System*. We help schools in Ghana eliminate exam report card stress, automate continuous assessment, and print terminal reports in seconds.
+Every end of term, teachers spend days and late nights manually calculating SBA scores, ranking students, and writing out report cards — and one small arithmetic error means redoing sheets all over again.
 
-✨ *Highlights for Your School:*
-• First Term Free Onboarding Access
-• Standard GES & Private School Terminal Reports
-• Automated Grading & Class Rankings
-• Mobile Money Fee Collection for Parents
+If you'd like to take that pressure off your teachers this term, there's a simple system built for Ghanaian schools that handles SBA calculations, class positions, and clean printable terminal reports in minutes (even without internet).
 
-Use our official partner link below to get started with free priority setup:
+Your school gets the entire first term free, and the support team uploads your learners and trains your teachers at no cost — so there's zero stress getting started.
+
+You can take a quick look or set up your school here:
 👉 ${regLink}
 
-Best regards,
-*${name}*
-Labour Edu Ambassador`
+Warm regards,
+*${name}*`
       },
       {
         id: 'whatsapp_pta_meeting',
         title: '🏫 Message for School WhatsApp Groups & Associations',
-        description: 'Ideal for local private school association groups and headteacher circles.',
+        description: 'Peer-to-peer message for private school association groups and headteacher circles.',
         text: 
-`Dear School Leaders and Educators,
+`Good day fellow educators and school leaders, 👋
 
-If your school is still spending weeks hand-writing terminal report cards, this is for you:
+How many late nights do our teachers still spend at the end of every term adding up continuous assessment scores, figuring out class positions, and writing terminal report cards by hand?
 
-*Labour Educational Portal* is Ghana's leading school report and management app. It handles:
-✅ Instant terminal report card generation
-✅ Automated subject score computations
-✅ Continuous assessment tracking
-✅ SMS/WhatsApp parent report distribution
+Many schools are now cutting that whole process down from weeks to minutes — without needing constant internet or stressing teachers with complicated tech. Everything from SBA grading to printable GES-ready report cards is handled automatically, and the support team even helps upload learners and train staff for free.
 
-🎁 *Special Partner Offer:*
-Register your school with partner code *${code}* to unlock free setup and onboarding for your first term!
-
-Link: ${regLink}`
+If your school wants to test it out with the first term completely free (no upfront cost), you can check it out here:
+👉 ${regLink}`
       },
       {
         id: 'phone_call_elevator_pitch',
         title: '📞 60-Second Phone Call Script',
-        description: 'What to say when speaking directly with a headteacher over the phone.',
+        description: 'Natural, pain-led opener when speaking directly with a headteacher over the phone.',
         text: 
-`"Good day Mr./Mrs. [Headteacher Name], my name is ${name}. I am calling regarding Labour Educational Portal. We are currently helping schools in our district automate their end-of-term report cards so teachers don't have to spend sleepless nights doing manual calculations. 
+`"Good day Mr./Mrs. [Headteacher Name], my name is ${name}. I'm just checking in quickly — how are your teachers coping with end-of-term report cards and SBA calculations lately?
 
-Right now, schools can try the full system during their onboarding term with zero upfront cost. Can I send you our quick onboarding link on WhatsApp (${regLink})?"`
+I ask because a lot of headteachers tell us their staff lose whole weekends doing manual totals and handwriting reports, only to still catch mistakes before vacation day.
+
+We're helping schools cut that down to a few minutes — it works even offline, the first term is completely free, and our team uploads your learners and trains your teachers for you. Would it be okay if I send you a quick link on WhatsApp so you can look at it when you're free? (${regLink})"`
       }
     ];
   }

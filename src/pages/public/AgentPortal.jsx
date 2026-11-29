@@ -188,9 +188,10 @@ export default function AgentPortal() {
   };
 
   const shareOnWhatsApp = () => {
-    const code = portalData?.agent?.referralCode || '';
     const link = getReferralUrl();
-    const text = encodeURIComponent(`Hello! 👋 I recommend Labour Educational Platform for school reports, terminal analytics, and academic management. Register your school with my partner code "${code}" here: ${link} to activate free onboarding!`);
+    const text = encodeURIComponent(
+      `End-of-term report cards shouldn't take teachers weeks of late nights, manual SBA calculations, and handwriting — only to still deal with grading mistakes.\n\nIf your school is tired of the end-of-term rush, you can try a simpler way that generates SBA scores, class positions, and printable terminal reports in minutes (even offline), with your first term completely free and free setup for your staff:\n${link}`
+    );
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
   };
 

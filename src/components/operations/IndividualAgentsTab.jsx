@@ -1427,7 +1427,8 @@ export default function IndividualAgentsTab() {
                             <button
                               title="Copy School Registration Link"
                               onClick={() => {
-                                const schoolBase = (import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com').replace(/\/+$/, '');
+                                const rawBase = import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com';
+                                const schoolBase = rawBase.replace(/laboureducation\.com/gi, 'labouredu.com').replace(/\/+$/, '');
                                 const code = a.referralCode ? encodeURIComponent(String(a.referralCode).trim()) : '';
                                 const refUrl = code ? `${schoolBase}/onboarding?ref=${code}` : `${schoolBase}/onboarding`;
                                 if (navigator.clipboard && navigator.clipboard.writeText) {

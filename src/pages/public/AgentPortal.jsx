@@ -150,7 +150,8 @@ export default function AgentPortal() {
 
   const getReferralUrl = () => {
     const code = portalData?.agent?.referralCode ? String(portalData.agent.referralCode).trim() : '';
-    const schoolBase = (import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com').replace(/\/+$/, '');
+    const rawBase = import.meta.env.VITE_SCHOOL_PORTAL_URL || 'https://app.labouredu.com';
+    const schoolBase = rawBase.replace(/laboureducation\.com/gi, 'labouredu.com').replace(/\/+$/, '');
     return code ? `${schoolBase}/onboarding?ref=${encodeURIComponent(code)}` : `${schoolBase}/onboarding`;
   };
 

@@ -117,7 +117,8 @@ ${hostUrl}/agent/portal`;
   },
 
   getSchoolOnboardingUrl(code = '') {
-    const base = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SCHOOL_PORTAL_URL) || 'https://app.labouredu.com').replace(/\/+$/, '');
+    const rawBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SCHOOL_PORTAL_URL) || 'https://app.labouredu.com';
+    const base = rawBase.replace(/laboureducation\.com/gi, 'labouredu.com').replace(/\/+$/, '');
     const cleanCode = String(code || '').trim();
     return cleanCode ? `${base}/onboarding?ref=${encodeURIComponent(cleanCode)}` : `${base}/onboarding`;
   },

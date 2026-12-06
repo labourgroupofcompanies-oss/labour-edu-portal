@@ -7,7 +7,10 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.png', 'app-icon.png', 'logo.png'],
+      includeAssets: ['favicon.png', 'app-icon.png', 'logo.png', 'push-sw.js'],
+      workbox: {
+        importScripts: ['/push-sw.js']
+      },
       manifest: {
         name: 'Labour Platform Administration',
         short_name: 'Platform Admin',
@@ -18,12 +21,12 @@ export default defineConfig({
         orientation: 'portrait',
         icons: [
           {
-            src: '/app-icon.png',
+            src: '/logo.png',
             sizes: '192x192',
             type: 'image/png'
           },
           {
-            src: '/app-icon.png',
+            src: '/logo.png',
             sizes: '512x512',
             type: 'image/png'
           }

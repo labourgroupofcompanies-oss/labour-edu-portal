@@ -465,6 +465,124 @@ export const processDualSchoolLogo = async (input, fullMax = 600, thumbMax = 80)
 };
 
 /**
+ * processBlogImage
+ *
+ * Optimizes any device photo or screenshot for lightweight web delivery.
+ * Stays 100% binary (File -> ImageBitmap/HTMLImageElement -> Canvas -> WebP Blob)
+ * with ZERO base64 encoding. Automatically falls back to JPEG only on browsers
+ * that do not support canvas WebP encoding.
+ *
+ * @param {File|Blob} file
+ * @param {Object} opts
+ * @param {number} opts.maxWidth  (default 1280)
+ * @param {number} opts.maxHeight (default 1280)
+ * @param {number} opts.quality   (default 0.80)
+ * @returns {Promise<{ blob: Blob, contentType: string, extension: string, width: number, height: number, sizeKB: number, originalSizeKB: number }>}
+ */
+export const processBlogImage = async (file, opts = {}) => {
+  if (!file) throw new Error('No image file selected.');
+
+  const {
+    maxWidth = 1280,
+    maxHeight = 1280,
+    quality = 0.80
+  } = opts;
+
+  const originalSizeKB = Math.max(1, Math.round((file.size || 0) / 1024));
+
+  // Keep animated GIFs or SVGs intact if small (< 2 MB)
+  if (file.type === 'image/svg+xml' || (file.type === 'image/gif' && (file.size || 0) < 2 * 1024 * 1024)) {
+    const ext = file.type === 'image/svg+xml' ? 'svg' : 'gif';
+    return {
+      blob: file,
+      contentType: file.type,
+      extension: ext,
+      width: 0,
+      height: 0,
+      sizeKB: originalSizeKB,
+      originalSizeKB
+    };
+  }
+
+  const fitDims = (srcW, srcH) => {
+    let w = srcW;
+    let h = srcH;
+    if (w > maxWidth || h > maxHeight) {
+      const ratio = Math.min(maxWidth / w, maxHeight / h);
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+    return { w, h };
+  };
+
+  let width = 0;
+  let height = 0;
+  let blob = null;
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const dims = fitDims(bitmap.width, bitmap.height);
+    width = dims.w;
+    height = dims.h;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+
+    blob = await canvasToBlobSafe(canvas, 'image/webp', quality);
+  } catch (decodeErr) {
+    // Fallback via HTMLImageElement for browsers/formats where createImageBitmap fails
+    blob = await new Promise((resolve, reject) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+      img.onload = async () => {
+        URL.revokeObjectURL(objectUrl);
+        try {
+          const dims = fitDims(img.width || maxWidth, img.height || maxHeight);
+          width = dims.w;
+          height = dims.h;
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, width, height);
+          const outBlob = await canvasToBlobSafe(canvas, 'image/webp', quality);
+          resolve(outBlob);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Could not decode this image file. Please try a JPG, PNG, or WebP photo.'));
+      };
+      img.src = objectUrl;
+    });
+  }
+
+  const contentType = blob.type || 'image/webp';
+  const extension = contentType.includes('webp') ? 'webp' : contentType.includes('png') ? 'png' : 'jpg';
+  const sizeKB = Math.max(1, Math.round((blob.size || 0) / 1024));
+
+  return {
+    blob,
+    contentType,
+    extension,
+    width,
+    height,
+    sizeKB,
+    originalSizeKB
+  };
+};
+
+/**
  * blobToDataURL
  * Converts a Blob or File into a base64 Data URL.
  * @param {Blob|File} blob

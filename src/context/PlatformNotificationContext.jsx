@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import platformNotificationService, { playNotificationChime } from '../services/platformNotificationService';
+import pushNotificationService from '../services/pushNotificationService';
 
 const PlatformNotificationContext = createContext(null);
 
@@ -10,6 +11,64 @@ export const PlatformNotificationProvider = ({ children }) => {
     const saved = localStorage.getItem('platform_notif_sound_enabled');
     return saved !== null ? saved === 'true' : true;
   });
+
+  // Push Notification State (Native OS / PWA Push + Closed-Browser VAPID Push)
+  const [pushSupported] = useState(() => pushNotificationService.isSupported());
+  const [pushPermission, setPushPermission] = useState(() => pushNotificationService.getPermission());
+  const [pushEnabled, setPushEnabled] = useState(() => pushNotificationService.isEnabled());
+  const [backgroundPushActive, setBackgroundPushActive] = useState(false);
+  const [pushCategories, setPushCategories] = useState(() => pushNotificationService.getCategoryPrefs());
+  const [pushLoading, setPushLoading] = useState(false);
+
+  // Silently ensure closed-browser VAPID subscription if permission is already granted
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await pushNotificationService.ensureBackgroundSubscription();
+      const status = await pushNotificationService.getWebPushStatus();
+      if (active) setBackgroundPushActive(Boolean(status.subscribed));
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const enablePushNotifications = useCallback(async () => {
+    setPushLoading(true);
+    try {
+      const result = await pushNotificationService.requestPermissionAndEnable();
+      setPushPermission(result.permission);
+      setPushEnabled(result.granted);
+      setBackgroundPushActive(Boolean(result.webPushSubscribed));
+      if (result.granted) {
+        await pushNotificationService.sendTestPush();
+      }
+      return result;
+    } finally {
+      setPushLoading(false);
+    }
+  }, []);
+
+  const togglePushNotifications = useCallback(async () => {
+    if (pushPermission !== 'granted') {
+      return enablePushNotifications();
+    }
+    const next = !pushEnabled;
+    pushNotificationService.setEnabled(next);
+    setPushEnabled(next);
+    return { granted: next, permission: pushPermission };
+  }, [pushPermission, pushEnabled, enablePushNotifications]);
+
+  const togglePushCategory = useCallback((category) => {
+    const current = pushNotificationService.getCategoryPrefs();
+    const updated = pushNotificationService.setCategoryPref(category, !current[category]);
+    setPushCategories(updated);
+  }, []);
+
+  const sendTestPushNotification = useCallback(async () => {
+    if (pushPermission !== 'granted') {
+      return enablePushNotifications();
+    }
+    return pushNotificationService.sendTestPush();
+  }, [pushPermission, enablePushNotifications]);
 
   const toggleSound = useCallback(() => {
     setSoundEnabled(prev => {
@@ -128,7 +187,17 @@ export const PlatformNotificationProvider = ({ children }) => {
     toasts,
     dismissToast,
     soundEnabled,
-    toggleSound
+    toggleSound,
+    pushSupported,
+    pushPermission,
+    pushEnabled,
+    backgroundPushActive,
+    pushCategories,
+    pushLoading,
+    enablePushNotifications,
+    togglePushNotifications,
+    togglePushCategory,
+    sendTestPushNotification
   }), [
     state.notifications,
     state.unreadCount,
@@ -143,7 +212,17 @@ export const PlatformNotificationProvider = ({ children }) => {
     toasts,
     dismissToast,
     soundEnabled,
-    toggleSound
+    toggleSound,
+    pushSupported,
+    pushPermission,
+    pushEnabled,
+    backgroundPushActive,
+    pushCategories,
+    pushLoading,
+    enablePushNotifications,
+    togglePushNotifications,
+    togglePushCategory,
+    sendTestPushNotification
   ]);
 
   return (

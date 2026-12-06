@@ -1,5 +1,9 @@
 import { supabase } from '../lib/supabase';
 import { DEFAULT_OFFLINE_MANUALS } from '../data/defaultManuals';
+import { processBlogImage } from '../utils/imageUtils';
+
+const PRIMARY_BLOG_BUCKET = 'blog-images';
+const FALLBACK_BLOG_BUCKET = 'learner-photos';
 
 const CACHE_KEY = 'cached_user_manuals';
 const DELETED_OFFLINE_KEY = 'deleted_offline_manual_ids';
@@ -431,6 +435,101 @@ const blogService = {
       console.error('[blogService] deletePost error:', err);
       throw err;
     }
+  },
+
+  /**
+   * Compress a device image to lightweight binary WebP and upload it to
+   * public Supabase Storage, returning a short, permanent public HTTPS URL.
+   * NEVER returns base64 data URLs.
+   *
+   * @param {File|Blob} file
+   * @param {Object} options
+   * @param {'articles'|'covers'} options.folder
+   * @param {number} options.maxWidth
+   * @param {number} options.maxHeight
+   * @param {number} options.quality
+   * @returns {Promise<{ url: string, path: string, bucket: string, sizeKB: number, originalSizeKB: number, width: number, height: number, extension: string }>}
+   */
+  async uploadBlogImage(file, options = {}) {
+    if (!file) {
+      throw new Error('Please choose an image file first.');
+    }
+    if (file.type && !file.type.startsWith('image/')) {
+      throw new Error('Only image files (JPG, PNG, WebP, GIF, SVG) are supported.');
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('You are currently offline. Connect to the internet to upload images to cloud storage.');
+    }
+
+    const folder = options.folder === 'covers' ? 'covers' : 'articles';
+    const maxWidth = options.maxWidth || (folder === 'covers' ? 1200 : 1280);
+    const maxHeight = options.maxHeight || (folder === 'covers' ? 1200 : 1280);
+    const quality = options.quality || (folder === 'covers' ? 0.82 : 0.80);
+
+    // 1. Compress to lightweight binary WebP (zero base64)
+    const processed = await processBlogImage(file, { maxWidth, maxHeight, quality });
+
+    // 2. Build clean, collision-free object path
+    const rawName = (file.name || 'image').replace(/\.[^/.]+$/, '');
+    const cleanBase = rawName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 40) || 'image';
+    const rand = Math.random().toString(36).slice(2, 8);
+    const fileName = `${Date.now()}-${rand}-${cleanBase}.${processed.extension}`;
+
+    // 3. Upload to dedicated public 'blog-images' bucket; fall back to existing public bucket if not yet provisioned
+    const uploadTargets = [
+      { bucket: PRIMARY_BLOG_BUCKET, path: `${folder}/${fileName}` },
+      { bucket: FALLBACK_BLOG_BUCKET, path: `blog-media/${folder}/${fileName}` }
+    ];
+
+    let lastError = null;
+    for (const target of uploadTargets) {
+      const { error: uploadError } = await supabase.storage
+        .from(target.bucket)
+        .upload(target.path, processed.blob, {
+          contentType: processed.contentType,
+          cacheControl: '31536000',
+          upsert: false
+        });
+
+      if (!uploadError) {
+        const { data: pubData } = supabase.storage
+          .from(target.bucket)
+          .getPublicUrl(target.path);
+
+        if (pubData?.publicUrl) {
+          return {
+            url: pubData.publicUrl,
+            path: target.path,
+            bucket: target.bucket,
+            sizeKB: processed.sizeKB,
+            originalSizeKB: processed.originalSizeKB,
+            width: processed.width,
+            height: processed.height,
+            extension: processed.extension
+          };
+        }
+      }
+
+      lastError = uploadError;
+      const errMsg = String(uploadError?.message || '').toLowerCase();
+      const statusCode = Number(uploadError?.statusCode || uploadError?.status || 0);
+      const isBucketMissing = statusCode === 404 || errMsg.includes('bucket') || errMsg.includes('not found');
+      if (!isBucketMissing) {
+        // Real auth/RLS/network error — stop and report clearly
+        break;
+      }
+    }
+
+    console.error('[blogService] uploadBlogImage failed:', lastError);
+    throw new Error(
+      lastError?.message
+        ? `Image upload failed: ${lastError.message}`
+        : 'Could not upload image to cloud storage. Please check your connection and storage permissions.'
+    );
   }
 };
 

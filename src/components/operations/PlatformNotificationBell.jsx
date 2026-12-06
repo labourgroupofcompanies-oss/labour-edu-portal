@@ -12,14 +12,57 @@ const PlatformNotificationBell = () => {
     clearAll,
     simulateNotification,
     soundEnabled,
-    toggleSound
+    toggleSound,
+    pushSupported,
+    pushPermission,
+    pushEnabled,
+    backgroundPushActive,
+    pushCategories,
+    pushLoading,
+    enablePushNotifications,
+    togglePushNotifications,
+    togglePushCategory,
+    sendTestPushNotification
   } = usePlatformNotifications();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState('all'); // 'all' | 'schools' | 'support' | 'billing' | 'dashboard'
+  const [activeCategory, setActiveCategory] = useState('all'); // 'all' | 'schools' | 'support' | 'billing' | 'referrals' | 'radar' | 'blog' | 'dashboard'
   const [showTestMenu, setShowTestMenu] = useState(false);
+  const [showPushSettings, setShowPushSettings] = useState(false);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
+
+  // Listen for deep-link navigation when the admin clicks a native OS push notification
+  useEffect(() => {
+    const handleSwMessage = (event) => {
+      if (event?.data?.type === 'NAVIGATE_FROM_PUSH' && event.data.url) {
+        if (event.data.notificationId) {
+          removeNotification(event.data.notificationId);
+        }
+        navigate(event.data.url);
+      }
+    };
+    const handleFallbackNav = (event) => {
+      if (event?.detail?.url) {
+        if (event.detail.notificationId) {
+          removeNotification(event.detail.notificationId);
+        }
+        navigate(event.detail.url);
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+    window.addEventListener('admin-push-navigate', handleFallbackNav);
+
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+      window.removeEventListener('admin-push-navigate', handleFallbackNav);
+    };
+  }, [navigate, removeNotification]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -56,6 +99,9 @@ const PlatformNotificationBell = () => {
       case 'schools': return { icon: 'fa-school-flag', color: '#60A5FA', bg: 'rgba(37, 99, 235, 0.18)' };
       case 'support': return { icon: 'fa-headset', color: '#F87171', bg: 'rgba(239, 68, 68, 0.18)' };
       case 'billing': return { icon: 'fa-credit-card', color: '#34D399', bg: 'rgba(16, 185, 129, 0.18)' };
+      case 'referrals': return { icon: 'fa-handshake', color: '#FACC15', bg: 'rgba(234, 179, 8, 0.18)' };
+      case 'radar': return { icon: 'fa-satellite-dish', color: '#22D3EE', bg: 'rgba(6, 182, 212, 0.18)' };
+      case 'blog': return { icon: 'fa-newspaper', color: '#A78BFA', bg: 'rgba(139, 92, 246, 0.18)' };
       case 'dashboard': default: return { icon: 'fa-tower-observation', color: '#FBBF24', bg: 'rgba(245, 158, 11, 0.18)' };
     }
   };
@@ -199,6 +245,155 @@ const PlatformNotificationBell = () => {
             </div>
           </div>
 
+          {/* Push Notification Status & Controls Strip */}
+          {pushSupported && (
+            <div style={{
+              padding: '0.65rem 1.15rem',
+              background: pushEnabled ? 'rgba(16, 185, 129, 0.08)' : pushPermission === 'denied' ? 'rgba(239, 68, 68, 0.08)' : 'rgba(37, 99, 235, 0.1)',
+              borderBottom: '1px solid #222226',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.75rem', fontWeight: 700, color: pushEnabled ? '#6EE7B7' : pushPermission === 'denied' ? '#FCA5A5' : '#93C5FD' }}>
+                  <i className={`fas ${pushEnabled ? 'fa-bell-ring fa-bell' : pushPermission === 'denied' ? 'fa-ban' : 'fa-paper-plane'}`}></i>
+                  <span>
+                    {pushEnabled
+                      ? (backgroundPushActive ? 'Closed-Browser Push: ON' : 'Device Push Alerts: ON')
+                      : pushPermission === 'denied'
+                      ? 'Push Blocked in Browser Settings'
+                      : pushPermission === 'granted'
+                      ? 'Device Push Alerts: PAUSED'
+                      : 'Get Instant Push Alerts on This Device'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  {pushPermission === 'default' && (
+                    <button
+                      type="button"
+                      disabled={pushLoading}
+                      onClick={enablePushNotifications}
+                      style={{
+                        background: '#2563eb',
+                        border: 'none',
+                        color: '#FFFFFF',
+                        padding: '0.3rem 0.7rem',
+                        borderRadius: '7px',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        cursor: pushLoading ? 'wait' : 'pointer'
+                      }}
+                    >
+                      {pushLoading ? 'Enabling...' : 'Enable Push'}
+                    </button>
+                  )}
+
+                  {pushPermission === 'granted' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={sendTestPushNotification}
+                        title="Send a sample OS push notification"
+                        style={{
+                          background: '#18181b',
+                          border: '1px solid #2e2e36',
+                          color: '#E4E4E7',
+                          padding: '0.26rem 0.55rem',
+                          borderRadius: '6px',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Test Push
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowPushSettings(prev => !prev)}
+                        title="Configure push categories"
+                        style={{
+                          background: showPushSettings ? '#2563eb' : '#18181b',
+                          border: '1px solid #2e2e36',
+                          color: '#FFFFFF',
+                          padding: '0.26rem 0.5rem',
+                          borderRadius: '6px',
+                          fontSize: '0.7rem',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <i className="fas fa-sliders"></i>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={togglePushNotifications}
+                        style={{
+                          background: pushEnabled ? 'rgba(16, 185, 129, 0.2)' : '#27272a',
+                          border: pushEnabled ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid #3f3f46',
+                          color: pushEnabled ? '#6EE7B7' : '#A1A1AA',
+                          padding: '0.26rem 0.55rem',
+                          borderRadius: '6px',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {pushEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Per-Category Push Filter Toggles */}
+              {pushPermission === 'granted' && showPushSettings && (
+                <div style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '5px',
+                  paddingTop: '0.35rem',
+                  borderTop: '1px solid rgba(255,255,255,0.07)'
+                }}>
+                  {[
+                    { key: 'support', label: 'Messages & Support' },
+                    { key: 'schools', label: 'Schools' },
+                    { key: 'billing', label: 'Payments' },
+                    { key: 'referrals', label: 'Leads & Agents' },
+                    { key: 'radar', label: 'Radar & Broadcasts' },
+                    { key: 'blog', label: 'Blog' },
+                    { key: 'dashboard', label: 'System & Security' }
+                  ].map(cat => {
+                    const isOn = pushCategories?.[cat.key] !== false;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() => togglePushCategory(cat.key)}
+                        style={{
+                          background: isOn ? 'rgba(37, 99, 235, 0.22)' : '#18181b',
+                          border: isOn ? '1px solid rgba(96, 165, 250, 0.45)' : '1px solid #27272a',
+                          color: isOn ? '#BFDBFE' : '#71717a',
+                          padding: '0.22rem 0.55rem',
+                          borderRadius: '999px',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px'
+                        }}
+                      >
+                        <i className={`fas ${isOn ? 'fa-check' : 'fa-xmark'}`} style={{ fontSize: '0.6rem' }}></i>
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Category Filter Tabs */}
           <div style={{
             display: 'flex',
@@ -211,10 +406,12 @@ const PlatformNotificationBell = () => {
           }}>
             {[
               { id: 'all', label: 'All', count: categoryCounts.all },
-              { id: 'schools', label: 'Schools', count: categoryCounts.schools },
               { id: 'support', label: 'Support', count: categoryCounts.support },
+              { id: 'schools', label: 'Schools', count: categoryCounts.schools },
               { id: 'billing', label: 'Billing', count: categoryCounts.billing },
-              { id: 'dashboard', label: 'Dashboard', count: categoryCounts.dashboard }
+              { id: 'referrals', label: 'Leads', count: categoryCounts.referrals },
+              { id: 'radar', label: 'Radar', count: categoryCounts.radar },
+              { id: 'dashboard', label: 'System', count: categoryCounts.dashboard }
             ].map(tab => (
               <button
                 key={tab.id}

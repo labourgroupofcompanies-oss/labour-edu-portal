@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import pushNotificationService from './pushNotificationService';
 
 const NOTIFICATIONS_STORAGE_KEY = 'platform_super_admin_notifications';
 const READ_IDS_STORAGE_KEY = 'platform_super_admin_read_notification_ids';
@@ -116,6 +117,8 @@ class PlatformNotificationService {
       schools: unread.filter(n => n.category === 'schools').length,
       support: unread.filter(n => n.category === 'support').length,
       billing: unread.filter(n => n.category === 'billing').length,
+      referrals: unread.filter(n => n.category === 'referrals').length,
+      blog: unread.filter(n => n.category === 'blog').length,
       dashboard: unread.filter(n => n.category === 'dashboard').length
     };
 
@@ -159,6 +162,11 @@ class PlatformNotificationService {
     
     if (triggerChime && isNewLiveEvent) {
       playNotificationChime();
+    }
+
+    // Dispatch native OS / PWA Push Notification for every live platform event
+    if (isNewLiveEvent) {
+      pushNotificationService.sendSystemPush(notification).catch(() => {});
     }
 
     this.notifyListeners(isNewLiveEvent ? notification : null);
@@ -259,9 +267,9 @@ class PlatformNotificationService {
     this.fetchInitialData();
 
     try {
-      // 1. Channel for Schools table
-      const schoolsChannel = supabase
-        .channel('platform_notifications_schools')
+      // 1. Core Operations Channel: Schools, Support Tickets (new + replies), Interventions
+      const coreChannel = supabase
+        .channel('platform_notif_core')
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'report_schools' },
@@ -294,11 +302,6 @@ class PlatformNotificationService {
             }, true, true);
           }
         )
-        .subscribe();
-
-      // 2. Channel for Support Tickets
-      const supportChannel = supabase
-        .channel('platform_notifications_support')
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'platform_support_tickets' },
@@ -307,7 +310,7 @@ class PlatformNotificationService {
             this.addNotification({
               id: `ticket_live_${t.id}`,
               title: '🎧 New Support Ticket Submitted',
-              message: `${t.school_name ? `[${t.school_name}] ` : ''}${t.title || 'New inquiry'}. Priority: ${(t.priority || 'Medium').toUpperCase()}`,
+              message: `${t.school_name ? `[${t.school_name}] ` : ''}${t.title || t.subject || 'New inquiry'}. Priority: ${(t.priority || 'Medium').toUpperCase()}`,
               category: 'support',
               actionUrl: '/platform/operations/support',
               actionLabel: 'Respond to Ticket',
@@ -315,11 +318,43 @@ class PlatformNotificationService {
             }, true, true);
           }
         )
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'platform_support_tickets' },
+          (payload) => {
+            const t = payload.new;
+            this.addNotification({
+              id: `ticket_reply_${t.id}_${Date.now()}`,
+              title: '💬 Support Ticket Updated / New Message',
+              message: `${t.school_name ? `[${t.school_name}] ` : ''}${t.title || t.subject || 'Ticket'} — Status: ${(t.status || 'Updated').toUpperCase()}`,
+              category: 'support',
+              actionUrl: '/platform/operations/support',
+              actionLabel: 'Open Conversation',
+              severity: t.priority === 'urgent' ? 'urgent' : 'info'
+            }, true, true);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_support_interventions' },
+          (payload) => {
+            const iv = payload.new;
+            this.addNotification({
+              id: `intervention_${iv.id || Date.now()}`,
+              title: '🛡️ New Support Intervention Logged',
+              message: iv.summary || iv.notes || iv.action_type || 'An administrative support intervention was recorded.',
+              category: 'support',
+              actionUrl: '/platform/operations/interventions',
+              actionLabel: 'View Audit',
+              severity: 'info'
+            }, true, true);
+          }
+        )
         .subscribe();
 
-      // 3. Channel for Billing / Transactions
-      const billingChannel = supabase
-        .channel('platform_notifications_billing')
+      // 2. Finance & Billing Channel: Wallet Top-ups, Payments, Agent Payout Requests
+      const financeChannel = supabase
+        .channel('platform_notif_finance')
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'wallet_transactions' },
@@ -336,11 +371,96 @@ class PlatformNotificationService {
             }, true, true);
           }
         )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_wallet_transactions' },
+          (payload) => {
+            const tx = payload.new;
+            this.addNotification({
+              id: `ptx_live_${tx.id || Date.now()}`,
+              title: '💰 Platform Wallet Transaction',
+              message: `GHS ${(Number(tx.amount) || 0).toFixed(2)} — ${tx.description || tx.transaction_type || 'Wallet activity'}`,
+              category: 'billing',
+              actionUrl: '/platform/operations/subscriptions',
+              actionLabel: 'View Billing',
+              severity: 'success'
+            }, true, true);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'payment_transactions' },
+          (payload) => {
+            const tx = payload.new;
+            this.addNotification({
+              id: `pay_live_${tx.id || Date.now()}`,
+              title: '🧾 New Subscription Payment',
+              message: `GHS ${(Number(tx.amount) || 0).toFixed(2)} (${tx.status || 'Confirmed'})`,
+              category: 'billing',
+              actionUrl: '/platform/operations/subscriptions',
+              actionLabel: 'Inspect Payment',
+              severity: 'success'
+            }, true, true);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_agent_payout_requests' },
+          (payload) => {
+            const req = payload.new;
+            this.addNotification({
+              id: `payout_req_${req.id || Date.now()}`,
+              title: '💸 New Agent Payout Request',
+              message: `GHS ${(Number(req.amount) || 0).toFixed(2)} withdrawal requested (${req.payment_method || 'MoMo'}).`,
+              category: 'billing',
+              actionUrl: '/platform/operations/referrals',
+              actionLabel: 'Review Payout',
+              severity: 'warning'
+            }, true, true);
+          }
+        )
         .subscribe();
 
-      // 4. Channel for Timeline / Interventions / Dashboard changes
-      const timelineChannel = supabase
-        .channel('platform_notifications_timeline')
+      // 3. Growth & Leads Channel: Demo Requests, Referral Leads, New Agents
+      const growthChannel = supabase
+        .channel('platform_notif_growth')
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_referral_leads' },
+          (payload) => {
+            const lead = payload.new;
+            this.addNotification({
+              id: `lead_live_${lead.id || Date.now()}`,
+              title: '📩 New School Demo / Referral Lead',
+              message: `${lead.school_name || lead.contact_name || 'A prospective school'} submitted a request${lead.phone ? ` (${lead.phone})` : ''}.`,
+              category: 'referrals',
+              actionUrl: '/platform/operations/referrals',
+              actionLabel: 'View Lead',
+              severity: 'success'
+            }, true, true);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_referral_agents' },
+          (payload) => {
+            const agent = payload.new;
+            this.addNotification({
+              id: `agent_live_${agent.id || Date.now()}`,
+              title: '🤝 New Affiliate Agent Registered',
+              message: `${agent.full_name || 'New partner'} joined the referral network (${agent.referral_code || 'Pending'}).`,
+              category: 'referrals',
+              actionUrl: '/platform/operations/referrals',
+              actionLabel: 'Manage Agents',
+              severity: 'info'
+            }, true, true);
+          }
+        )
+        .subscribe();
+
+      // 4. Content, Radar, Broadcasts, Timeline & Security Channel
+      const contentChannel = supabase
+        .channel('platform_notif_content')
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'platform_school_timeline_events' },
@@ -357,11 +477,54 @@ class PlatformNotificationService {
             }, true, true);
           }
         )
-        .subscribe();
-
-      // 5. Channel for Blog Posts / Knowledge Base
-      const blogChannel = supabase
-        .channel('platform_notifications_blog')
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_security_logs' },
+          (payload) => {
+            const log = payload.new;
+            this.addNotification({
+              id: `sec_live_${log.id || Date.now()}`,
+              title: `🔐 Security Alert: ${log.event_type || 'System Event'}`,
+              message: log.description || log.message || 'New security log event detected.',
+              category: 'dashboard',
+              actionUrl: '/platform/developer/security',
+              actionLabel: 'Open Security Center',
+              severity: log.severity === 'critical' || log.severity === 'high' ? 'urgent' : 'warning'
+            }, true, true);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_ges_radar_news' },
+          (payload) => {
+            const news = payload.new;
+            this.addNotification({
+              id: `radar_live_${news.id || Date.now()}`,
+              title: '📡 New GES Radar Update Detected',
+              message: news.title || 'A new GES circular or education directive was picked up.',
+              category: 'radar',
+              actionUrl: '/platform/operations/ges-radar',
+              actionLabel: 'Open GES Radar',
+              severity: 'info'
+            }, true, true);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'platform_broadcast_announcements' },
+          (payload) => {
+            const b = payload.new;
+            this.addNotification({
+              id: `broadcast_live_${b.id || Date.now()}`,
+              title: `📢 System Broadcast: ${b.title || 'Announcement'}`,
+              message: b.content || 'A new platform-wide broadcast announcement was dispatched.',
+              category: 'radar',
+              actionUrl: '/platform/operations/broadcasts',
+              actionLabel: 'View Broadcasts',
+              severity: 'info'
+            }, true, true);
+          }
+        )
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'blog_posts' },
@@ -382,7 +545,7 @@ class PlatformNotificationService {
         )
         .subscribe();
 
-      this.realtimeChannels = [schoolsChannel, supportChannel, billingChannel, timelineChannel, blogChannel];
+      this.realtimeChannels = [coreChannel, financeChannel, growthChannel, contentChannel];
     } catch (err) {
       console.warn('[PlatformNotificationService] Realtime subscription error:', err);
     }

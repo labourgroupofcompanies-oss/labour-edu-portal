@@ -56,7 +56,21 @@ const PlatformToastContainer = () => {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <img
+                  src="/logo.png"
+                  alt="Labour"
+                  style={{
+                    width: '24px',
+                    height: '24px',
+                    borderRadius: '6px',
+                    objectFit: 'contain',
+                    background: '#18181b',
+                    border: '1px solid #27272a',
+                    padding: '2px',
+                    flexShrink: 0
+                  }}
+                />
                 <span style={{
                   fontSize: '0.68rem',
                   fontWeight: 800,

@@ -190,10 +190,37 @@ const BlogManager = () => {
   const [selectedRole, setSelectedRole] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
+  // Responsive viewport detection for mobile-first studio experience
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 900 : false
+  );
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 900px)');
+    const handleResize = (e) => {
+      const mobile = e.matches;
+      setIsMobile(mobile);
+      if (mobile) {
+        setEditorMode((prev) => (prev === 'split' ? 'write' : prev));
+      }
+    };
+    setIsMobile(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', handleResize);
+      return () => mq.removeEventListener('change', handleResize);
+    }
+    mq.addListener(handleResize);
+    return () => mq.removeListener(handleResize);
+  }, []);
+
   // Modal and Editor states
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingPost, setEditingPost] = useState(null);
-  const [editorMode, setEditorMode] = useState('split'); // 'write' | 'split' | 'preview'
+  const [editorMode, setEditorMode] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 900 ? 'write' : 'split'
+  ); // 'write' | 'split' | 'preview'
   const [saving, setSaving] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
@@ -227,94 +254,112 @@ const BlogManager = () => {
     width: '80%'
   });
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [imgUploadMeta, setImgUploadMeta] = useState(null);
+  const [imgUploadError, setImgUploadError] = useState('');
 
-  const handleImageFileUpload = (e) => {
+  // Cover Image Upload State
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverUploadMeta, setCoverUploadMeta] = useState(null);
+  const [coverUploadError, setCoverUploadError] = useState('');
+
+  // Lock background page scroll while full-screen editor or image modal is open
+  useEffect(() => {
+    if (isEditorOpen || imageModalOpen) {
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prevOverflow;
+      };
+    }
+  }, [isEditorOpen, imageModalOpen]);
+
+  // Upload inline article image to Supabase Storage as compressed WebP (NO base64)
+  const handleImageFileUpload = async (e) => {
     const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      alert('Please select an image file (PNG, JPG, JPEG, WebP, GIF).');
+      setImgUploadError('Please select an image file (PNG, JPG, JPEG, WebP, GIF).');
       return;
     }
 
     setUploadingImg(true);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 1200;
-          const MAX_HEIGHT = 1200;
-          let width = img.width;
-          let height = img.height;
+    setImgUploadError('');
+    setImgUploadMeta(null);
 
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
-          setImgModalData(prev => ({
-            ...prev,
-            url: compressedDataUrl,
-            caption: prev.caption || file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ')
-          }));
-        } catch (cErr) {
-          setImgModalData(prev => ({
-            ...prev,
-            url: event.target.result,
-            caption: prev.caption || file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ')
-          }));
-        } finally {
-          setUploadingImg(false);
-        }
-      };
-      img.onerror = () => {
-        setImgModalData(prev => ({
-          ...prev,
-          url: event.target.result,
-          caption: prev.caption || file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ')
-        }));
-        setUploadingImg(false);
-      };
-      img.src = event.target.result;
-    };
-    reader.onerror = () => {
-      alert('Could not read image file.');
+    try {
+      const result = await blogService.uploadBlogImage(file, { folder: 'articles' });
+      const defaultCaption = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ').trim();
+      setImgModalData(prev => ({
+        ...prev,
+        url: result.url,
+        caption: prev.caption || defaultCaption
+      }));
+      setImgUploadMeta(result);
+      showToast(`Image uploaded (${result.sizeKB} KB ${result.extension.toUpperCase()})`);
+    } catch (err) {
+      console.error('[BlogManager] Inline image upload error:', err);
+      setImgUploadError(err.message || 'Could not upload image. Please check your internet connection and try again.');
+    } finally {
       setUploadingImg(false);
-    };
-    reader.readAsDataURL(file);
+    }
+  };
+
+  // Upload cover image to Supabase Storage as compressed WebP (NO base64)
+  const handleCoverImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setCoverUploadError('Please select a valid image file (PNG, JPG, JPEG, WebP).');
+      return;
+    }
+
+    setUploadingCover(true);
+    setCoverUploadError('');
+    setCoverUploadMeta(null);
+
+    try {
+      const result = await blogService.uploadBlogImage(file, { folder: 'covers' });
+      setFormData(prev => ({ ...prev, cover_image: result.url }));
+      setCoverUploadMeta(result);
+      showToast(`Cover photo uploaded (${result.sizeKB} KB ${result.extension.toUpperCase()})`);
+    } catch (err) {
+      console.error('[BlogManager] Cover image upload error:', err);
+      setCoverUploadError(err.message || 'Could not upload cover image. Please check your connection.');
+    } finally {
+      setUploadingCover(false);
+    }
   };
 
   const handleConfirmInsertImage = () => {
-    if (!imgModalData.url.trim()) {
-      alert('Please provide an image URL or choose a file from your device.');
+    const rawUrl = imgModalData.url.trim();
+    if (!rawUrl) {
+      setImgUploadError('Please upload a photo from your device or paste an image URL.');
+      return;
+    }
+    if (/^data:image\//i.test(rawUrl)) {
+      setImgUploadError('Base64 images are disabled to keep posts fast and lightweight. Please upload the image file from your device instead.');
       return;
     }
 
     const caption = imgModalData.caption.trim() || 'Article illustration';
     const align = imgModalData.align || 'center';
     const width = imgModalData.width || '80%';
-    const cleanUrl = normalizeImageUrl(imgModalData.url);
+    const cleanUrl = normalizeImageUrl(rawUrl);
 
-    const imageMarkdown = `\n![${caption} | ${align} | ${width}](${cleanUrl})\n`;
+    // Use standard clean markdown for default center/80% so all external readers display clean alt text
+    const hasCustomLayout = align !== 'center' || width !== '80%';
+    const altText = hasCustomLayout ? `${caption} | ${align} | ${width}` : caption;
+    const imageMarkdown = `\n![${altText}](${cleanUrl})\n`;
     insertMarkdown(imageMarkdown, '', '');
 
     setImageModalOpen(false);
     setImgModalData({ url: '', caption: '', align: 'center', width: '80%' });
+    setImgUploadMeta(null);
+    setImgUploadError('');
   };
 
   const textareaRef = useRef(null);
@@ -459,7 +504,10 @@ const BlogManager = () => {
     setEditingPost(null);
     setFormData(initialFormState);
     setTagInput('');
-    setEditorMode('split');
+    setCoverUploadMeta(null);
+    setCoverUploadError('');
+    setEditorMode(isMobile ? 'write' : 'split');
+    setMobileSettingsOpen(false);
     setIsEditorOpen(true);
   };
 
@@ -467,6 +515,8 @@ const BlogManager = () => {
   const handleOpenEdit = (post) => {
     setEditingPost(post);
     setTagInput('');
+    setCoverUploadMeta(null);
+    setCoverUploadError('');
     setFormData({
       title: post.title || '',
       slug: post.slug || '',
@@ -484,7 +534,8 @@ const BlogManager = () => {
       official_source_name: post.official_source_name || 'Ghana Education Service (GES)',
       dispatch_broadcast: false
     });
-    setEditorMode('split');
+    setEditorMode(isMobile ? 'write' : 'split');
+    setMobileSettingsOpen(false);
     setIsEditorOpen(true);
   };
 
@@ -493,6 +544,10 @@ const BlogManager = () => {
     if (e) e.preventDefault();
     if (!formData.title.trim()) {
       alert('Please provide a post title.');
+      return;
+    }
+    if (/^data:image\//i.test(formData.cover_image || '') || /!\[[^\]]*\]\(data:image\//i.test(formData.content || '')) {
+      alert('Base64 images cannot be saved directly. Please upload images using the Upload button so they are stored as lightweight WebP files.');
       return;
     }
 
@@ -703,8 +758,8 @@ const BlogManager = () => {
           }
 
           elements.push(
-            <div key={`table-${i}`} style={{ overflowX: 'auto', margin: '1.25rem 0', borderRadius: '12px', border: '1.5px solid #CBD5E1', boxShadow: '0 2px 10px rgba(0,0,0,0.03)', background: '#FFFFFF' }}>
-              <table style={{ width: '100%', minWidth: '650px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.86rem' }}>
+            <div key={`table-${i}`} style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', margin: '1.25rem 0', borderRadius: '12px', border: '1.5px solid #CBD5E1', boxShadow: '0 2px 10px rgba(0,0,0,0.03)', background: '#FFFFFF' }}>
+              <table style={{ width: '100%', minWidth: isMobile ? '420px' : '650px', borderCollapse: 'collapse', textAlign: 'left', fontSize: isMobile ? '0.8rem' : '0.86rem' }}>
                 <thead>
                   <tr style={{ background: '#F8FAFC', borderBottom: '2px solid #CBD5E1' }}>
                     {headerCells.map((th, thIdx) => (
@@ -832,9 +887,9 @@ const BlogManager = () => {
           <figure
             key={`img-${i}`}
             style={{
-              margin: align === 'left' ? '1.25rem auto 1.25rem 0' : align === 'right' ? '1.25rem 0 1.25rem auto' : '1.5rem auto',
-              textAlign: align === 'left' ? 'left' : align === 'right' ? 'right' : 'center',
-              maxWidth: widthStyle,
+              margin: isMobile ? '1.15rem auto' : (align === 'left' ? '1.25rem auto 1.25rem 0' : align === 'right' ? '1.25rem 0 1.25rem auto' : '1.5rem auto'),
+              textAlign: isMobile ? 'center' : (align === 'left' ? 'left' : align === 'right' ? 'right' : 'center'),
+              maxWidth: isMobile ? '100%' : widthStyle,
               width: '100%'
             }}
           >
@@ -956,6 +1011,15 @@ const BlogManager = () => {
     );
   };
 
+  // Post status counts for quick stats & mobile filter pills
+  const postCounts = useMemo(() => {
+    const published = posts.filter(p => p.is_published !== false).length;
+    const drafts = posts.filter(p => p.is_published === false).length;
+    return { total: posts.length, published, drafts };
+  }, [posts]);
+
+  const hasActiveFilters = Boolean(searchQuery.trim() || selectedCategory !== 'ALL' || statusFilter !== 'ALL');
+
   // Filter posts
   const filteredPosts = useMemo(() => {
     return posts.filter(post => {
@@ -980,38 +1044,55 @@ const BlogManager = () => {
   }, [posts, searchQuery, selectedCategory, selectedRole, statusFilter]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', color: '#09090B' }}>
+    <div className="blog-manager-root" style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '1rem' : '1.75rem', color: '#09090B' }}>
       
       {/* Top Banner Header */}
-      <div style={{
-        padding: '2rem 2.25rem',
-        borderRadius: '20px',
+      <div className="blog-studio-header" style={{
+        padding: isMobile ? '1.15rem 1rem' : '2rem 2.25rem',
+        borderRadius: isMobile ? '16px' : '20px',
         background: '#09090B',
         border: '1px solid #27272A',
         boxShadow: '0 10px 30px rgba(0, 0, 0, 0.25)',
         display: 'flex',
-        alignItems: 'center',
+        flexDirection: isMobile ? 'column' : 'row',
+        alignItems: isMobile ? 'stretch' : 'center',
         justifyContent: 'space-between',
         flexWrap: 'wrap',
-        gap: '1.25rem',
+        gap: isMobile ? '0.9rem' : '1.25rem',
         color: '#FFFFFF'
       }}>
-        <div>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(37, 99, 235, 0.2)', border: '1px solid rgba(37, 99, 235, 0.4)', padding: '0.25rem 0.75rem', borderRadius: '999px', color: '#60A5FA', fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.6rem' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(37, 99, 235, 0.2)', border: '1px solid rgba(37, 99, 235, 0.4)', padding: '0.25rem 0.7rem', borderRadius: '999px', color: '#60A5FA', fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.5rem' }}>
             <i className="fas fa-feather-pointed"></i> Platform Editorial Studio
           </div>
-          <h1 style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.9rem', fontWeight: 900, margin: 0, color: '#FFFFFF', letterSpacing: '-0.01em' }}>
+          <h1 style={{ fontFamily: 'Outfit, sans-serif', fontSize: isMobile ? '1.35rem' : '1.9rem', fontWeight: 900, margin: 0, color: '#FFFFFF', letterSpacing: '-0.01em', lineHeight: 1.2 }}>
             Blog, Directives &amp; Manuals Studio
           </h1>
-          <p style={{ margin: '0.4rem 0 0', color: '#A1A1AA', fontSize: '0.9rem', maxWidth: '650px', lineHeight: 1.5 }}>
-            Compose, format, preview, and publish plain-English educational articles, GES circular guides, and step-by-step user manuals with rich markdown tools.
+          <p style={{ margin: '0.35rem 0 0', color: '#A1A1AA', fontSize: isMobile ? '0.82rem' : '0.9rem', maxWidth: '650px', lineHeight: 1.5 }}>
+            Compose, format, preview, and publish plain-English educational articles, GES circular guides, and step-by-step user manuals.
           </p>
+
+          {/* Compact Content Stats Strip */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '0.3rem 0.65rem', fontSize: '0.74rem', fontWeight: 700, color: '#E4E4E7' }}>
+              <i className="fas fa-layer-group" style={{ color: '#60A5FA' }}></i> {postCounts.total} Total
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.25)', borderRadius: '8px', padding: '0.3rem 0.65rem', fontSize: '0.74rem', fontWeight: 700, color: '#6EE7B7' }}>
+              <i className="fas fa-circle-check"></i> {postCounts.published} Published
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', padding: '0.3rem 0.65rem', fontSize: '0.74rem', fontWeight: 700, color: '#FCD34D' }}>
+              <i className="fas fa-pen-ruler"></i> {postCounts.drafts} Drafts
+            </span>
+          </div>
         </div>
 
         <button
           onClick={handleOpenNew}
+          className="blog-compose-btn"
           style={{
-            padding: '0.85rem 1.6rem',
+            padding: isMobile ? '0.85rem 1.25rem' : '0.85rem 1.6rem',
+            minHeight: '46px',
+            width: isMobile ? '100%' : 'auto',
             borderRadius: '12px',
             border: 'none',
             background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
@@ -1021,6 +1102,7 @@ const BlogManager = () => {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'center',
             gap: '8px',
             boxShadow: '0 4px 16px rgba(37, 99, 235, 0.4)'
           }}
@@ -1036,117 +1118,266 @@ const BlogManager = () => {
           background: '#ECFDF5',
           border: '1px solid #A7F3D0',
           color: '#065F46',
-          padding: '1rem 1.25rem',
+          padding: '0.85rem 1.1rem',
           borderRadius: '12px',
           fontWeight: 700,
-          fontSize: '0.86rem',
+          fontSize: '0.84rem',
           display: 'flex',
           alignItems: 'center',
           gap: '10px',
           boxShadow: '0 4px 12px rgba(16, 185, 129, 0.15)'
         }}>
-          <i className="fas fa-check-circle" style={{ fontSize: '1.15rem', color: '#10B981' }}></i>
-          <span>{toastMessage}</span>
+          <i className="fas fa-check-circle" style={{ fontSize: '1.1rem', color: '#10B981', flexShrink: 0 }}></i>
+          <span style={{ wordBreak: 'break-word' }}>{toastMessage}</span>
         </div>
       )}
 
       {/* Filter and Search Bar */}
-      <div style={{
+      <div className="blog-filter-bar" style={{
         background: '#FFFFFF',
-        borderRadius: '16px',
+        borderRadius: isMobile ? '14px' : '16px',
         border: '1px solid #E4E4E7',
-        padding: '1.25rem',
+        padding: isMobile ? '0.9rem' : '1.15rem 1.25rem',
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '1rem',
+        flexDirection: 'column',
+        gap: '0.75rem',
         boxShadow: '0 2px 6px rgba(0, 0, 0, 0.02)'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '260px' }}>
-          <div style={{ position: 'relative', width: '100%' }}>
-            <i className="fas fa-search" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#A1A1AA', fontSize: '0.85rem' }}></i>
+        {/* Row 1: Search Input + Category Select */}
+        <div style={{
+          display: 'flex',
+          flexDirection: isMobile ? 'column' : 'row',
+          alignItems: isMobile ? 'stretch' : 'center',
+          gap: '0.65rem'
+        }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+            <i className="fas fa-search" style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8', fontSize: '0.88rem', pointerEvents: 'none' }}></i>
             <input
               type="text"
-              placeholder="Search posts by title, summary, or category..."
+              placeholder="Search title, summary, tag, or author..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ width: '100%', padding: '0.55rem 0.85rem 0.55rem 2.25rem', borderRadius: '8px', border: '1px solid #D4D4D8', fontSize: '0.85rem' }}
+              style={{
+                width: '100%',
+                minHeight: '44px',
+                padding: '0.6rem 2.35rem 0.6rem 2.35rem',
+                borderRadius: '10px',
+                border: '1.5px solid #E2E8F0',
+                fontSize: isMobile ? '16px' : '0.88rem',
+                background: '#F8FAFC',
+                color: '#09090B',
+                boxSizing: 'border-box'
+              }}
             />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery('')}
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: '28px',
+                  height: '28px',
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: '#E2E8F0',
+                  color: '#475569',
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                ✕
+              </button>
+            )}
           </div>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            style={{ padding: '0.55rem 0.85rem', borderRadius: '8px', border: '1px solid #D4D4D8', fontSize: '0.82rem', fontWeight: 600 }}
+            aria-label="Filter by category"
+            style={{
+              minHeight: '44px',
+              padding: '0.55rem 0.85rem',
+              borderRadius: '10px',
+              border: '1.5px solid #E2E8F0',
+              fontSize: isMobile ? '15px' : '0.84rem',
+              fontWeight: 600,
+              background: '#FFFFFF',
+              color: '#0F172A',
+              width: isMobile ? '100%' : 'auto',
+              minWidth: isMobile ? '0' : '210px'
+            }}
           >
             <option value="ALL">All Categories ({posts.length})</option>
             {CATEGORIES.map(c => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
+        </div>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ padding: '0.55rem 0.85rem', borderRadius: '8px', border: '1px solid #D4D4D8', fontSize: '0.82rem', fontWeight: 600 }}
-          >
-            <option value="ALL">All Status</option>
-            <option value="PUBLISHED">Published Only</option>
-            <option value="DRAFT">Drafts Only</option>
-          </select>
+        {/* Row 2: Touch-Friendly Status Filter Pills + Active Reset */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div className="blog-status-pills" style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: '2px' }}>
+            {[
+              { key: 'ALL', label: 'All', count: postCounts.total },
+              { key: 'PUBLISHED', label: 'Published', count: postCounts.published },
+              { key: 'DRAFT', label: 'Drafts', count: postCounts.drafts }
+            ].map(tab => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.key)}
+                  style={{
+                    flexShrink: 0,
+                    minHeight: '36px',
+                    padding: '0.35rem 0.85rem',
+                    borderRadius: '999px',
+                    border: active ? '1.5px solid #2563EB' : '1px solid #E2E8F0',
+                    background: active ? '#EFF6FF' : '#F8FAFC',
+                    color: active ? '#1D4ED8' : '#475569',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  <span style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    padding: '0.08rem 0.42rem',
+                    borderRadius: '999px',
+                    background: active ? '#2563EB' : '#E2E8F0',
+                    color: active ? '#FFFFFF' : '#475569'
+                  }}>
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedCategory('ALL');
+                setStatusFilter('ALL');
+              }}
+              style={{
+                minHeight: '34px',
+                padding: '0.3rem 0.7rem',
+                borderRadius: '8px',
+                border: '1px solid #FECACA',
+                background: '#FEF2F2',
+                color: '#DC2626',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px'
+              }}
+            >
+              <i className="fas fa-rotate-left"></i> Reset
+            </button>
+          )}
         </div>
       </div>
 
       {/* Posts List / Grid */}
       {loading ? (
-        <div style={{ padding: '4rem', display: 'flex', justifyContent: 'center' }}>
+        <div style={{ padding: '4rem 1rem', display: 'flex', justifyContent: 'center' }}>
           <LogoPreloader text="Loading Blog &amp; Manuals..." />
         </div>
       ) : filteredPosts.length === 0 ? (
-        <div style={{ padding: '4rem 2rem', textAlign: 'center', background: '#FFFFFF', borderRadius: '16px', border: '1px solid #E4E4E7' }}>
-          <i className="fas fa-file-lines" style={{ fontSize: '3rem', color: '#D4D4D8', marginBottom: '1rem', display: 'block' }}></i>
-          <h3 style={{ margin: '0 0 0.5rem 0', fontWeight: 800, color: '#09090B' }}>No Blog Posts or Manuals Found</h3>
-          <p style={{ color: '#71717A', fontSize: '0.88rem', margin: '0 0 1.25rem 0' }}>Start by composing a new article or converting a directive from the GES Radar.</p>
+        <div style={{ padding: isMobile ? '2.5rem 1.25rem' : '4rem 2rem', textAlign: 'center', background: '#FFFFFF', borderRadius: '16px', border: '1px solid #E4E4E7' }}>
+          <i className="fas fa-file-lines" style={{ fontSize: '2.75rem', color: '#D4D4D8', marginBottom: '0.85rem', display: 'block' }}></i>
+          <h3 style={{ margin: '0 0 0.45rem 0', fontWeight: 800, color: '#09090B', fontSize: isMobile ? '1.05rem' : '1.15rem' }}>No Blog Posts or Manuals Found</h3>
+          <p style={{ color: '#71717A', fontSize: '0.86rem', margin: '0 0 1.25rem 0' }}>
+            {hasActiveFilters ? 'Try clearing your search or category filter.' : 'Start by composing a new article or converting a directive from the GES Radar.'}
+          </p>
           <button
             onClick={handleOpenNew}
-            style={{ padding: '0.65rem 1.4rem', borderRadius: '10px', background: '#2563EB', color: '#FFFFFF', border: 'none', fontWeight: 800, cursor: 'pointer' }}
+            style={{ minHeight: '44px', padding: '0.65rem 1.4rem', borderRadius: '10px', background: '#2563EB', color: '#FFFFFF', border: 'none', fontWeight: 800, cursor: 'pointer' }}
           >
             + Compose First Post
           </button>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
+        <div className="blog-posts-grid" style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(min(100%, 310px), 1fr))', gap: isMobile ? '0.9rem' : '1.25rem' }}>
           {filteredPosts.map(post => (
             <div
               key={post.id}
+              className="blog-post-card"
               style={{
                 background: '#FFFFFF',
                 borderRadius: '16px',
                 border: '1px solid #E4E4E7',
-                padding: '1.4rem',
+                padding: isMobile ? '1.1rem' : '1.4rem',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
-                gap: '1rem',
+                gap: '0.9rem',
                 boxShadow: '0 2px 8px rgba(0, 0, 0, 0.02)',
                 transition: 'transform 0.15s ease, box-shadow 0.15s ease'
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '6px' }}>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', border: '1px solid #DBEAFE' }}>
+                {post.cover_image && (
+                  <div
+                    onClick={() => handleOpenEdit(post)}
+                    style={{
+                      marginBottom: '0.8rem',
+                      borderRadius: '12px',
+                      overflow: 'hidden',
+                      border: '1px solid #F1F5F9',
+                      background: '#F8FAFC',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <img
+                      src={normalizeImageUrl(post.cover_image)}
+                      alt={post.title || 'Article cover'}
+                      loading="lazy"
+                      style={{
+                        width: '100%',
+                        height: isMobile ? '155px' : '150px',
+                        objectFit: 'cover',
+                        display: 'block'
+                      }}
+                      onError={(e) => {
+                        e.currentTarget.parentElement.style.display = 'none';
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '6px' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.22rem 0.55rem', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', border: '1px solid #DBEAFE', maxWidth: '72%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {post.category || 'General'}
                   </span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: post.is_published !== false ? '#059669' : '#D97706', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <i className={`fas fa-circle ${post.is_published !== false ? 'text-emerald-500' : 'text-amber-500'}`} style={{ fontSize: '0.5rem' }}></i>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: post.is_published !== false ? '#059669' : '#D97706', display: 'inline-flex', alignItems: 'center', gap: '5px', background: post.is_published !== false ? '#ECFDF5' : '#FFFBEB', padding: '0.18rem 0.55rem', borderRadius: '999px', border: post.is_published !== false ? '1px solid #A7F3D0' : '1px solid #FDE68A' }}>
+                    <i className={`fas fa-circle ${post.is_published !== false ? 'text-emerald-500' : 'text-amber-500'}`} style={{ fontSize: '0.45rem' }}></i>
                     {post.is_published !== false ? 'Published' : 'Draft'}
                   </span>
                 </div>
 
-                <h3 style={{ margin: '0 0 0.45rem 0', fontSize: '1.05rem', fontWeight: 800, color: '#09090B', lineHeight: 1.35, fontFamily: 'Outfit, sans-serif' }}>
+                <h3
+                  onClick={() => handleOpenEdit(post)}
+                  style={{ margin: '0 0 0.45rem 0', fontSize: isMobile ? '1.02rem' : '1.06rem', fontWeight: 800, color: '#09090B', lineHeight: 1.35, fontFamily: 'Outfit, sans-serif', cursor: 'pointer' }}
+                >
                   {post.title}
                 </h3>
 
@@ -1156,13 +1387,13 @@ const BlogManager = () => {
 
                 {/* Tag Pills */}
                 {post.tags && (Array.isArray(post.tags) ? post.tags : post.tags.split(',')).filter(Boolean).length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '0.65rem' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '0.7rem' }}>
                     {(Array.isArray(post.tags) ? post.tags : post.tags.split(',')).filter(Boolean).slice(0, 4).map((t, idx) => (
                       <span
                         key={idx}
                         onClick={(e) => { e.stopPropagation(); setSearchQuery(t.trim()); }}
                         title={`Filter by #${t.trim()}`}
-                        style={{ fontSize: '0.68rem', fontWeight: 700, color: '#2563EB', background: '#EFF6FF', padding: '0.1rem 0.45rem', borderRadius: '4px', cursor: 'pointer', border: '1px solid #DBEAFE' }}
+                        style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563EB', background: '#EFF6FF', padding: '0.2rem 0.5rem', borderRadius: '6px', cursor: 'pointer', border: '1px solid #DBEAFE' }}
                       >
                         #{t.trim()}
                       </span>
@@ -1171,19 +1402,52 @@ const BlogManager = () => {
                 )}
               </div>
 
-              <div style={{ borderTop: '1px solid #F4F4F5', paddingTop: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                <div style={{ fontSize: '0.74rem', color: '#94A3B8', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span><i className="fas fa-clock" style={{ marginRight: '4px' }}></i>{post.read_time || '3 min'}</span>
-                  <span><i className="fas fa-user" style={{ marginRight: '4px' }}></i>{post.author || 'Admin'}</span>
+              <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                <div style={{ fontSize: '0.75rem', color: '#64748B', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                    <i className="fas fa-user" style={{ color: '#94A3B8' }}></i>
+                    <span style={{ maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{post.author || 'Admin'}</span>
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                    <i className="fas fa-clock" style={{ color: '#94A3B8' }}></i>
+                    {post.read_time || '3 min'}
+                  </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {/* Touch-Friendly Card Action Bar */}
+                <div className="blog-card-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button
+                    type="button"
+                    onClick={() => handleOpenEdit(post)}
+                    title="Edit Post in Studio"
+                    style={{
+                      flex: 1,
+                      minHeight: '40px',
+                      background: '#EFF6FF',
+                      border: '1px solid #BFDBFE',
+                      borderRadius: '10px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      color: '#1D4ED8',
+                      fontWeight: 800,
+                      fontSize: '0.82rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <i className="fas fa-pen-to-square" style={{ fontSize: '0.82rem' }}></i>
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleCopyLink(post)}
                     title="Copy Public Link to Article"
-                    style={{ background: '#F4F4F5', border: '1px solid #E4E4E7', width: '32px', height: '32px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', cursor: 'pointer' }}
+                    aria-label="Copy Public Link"
+                    style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', width: '40px', height: '40px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', cursor: 'pointer', flexShrink: 0 }}
                   >
-                    <i className="fas fa-link" style={{ fontSize: '0.8rem' }}></i>
+                    <i className="fas fa-link" style={{ fontSize: '0.85rem' }}></i>
                   </button>
 
                   <a
@@ -1191,25 +1455,20 @@ const BlogManager = () => {
                     target="_blank"
                     rel="noopener noreferrer"
                     title="Share Official Headline on WhatsApp"
-                    style={{ background: '#DCFCE7', border: '1px solid #BBF7D0', width: '32px', height: '32px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#16A34A', textDecoration: 'none' }}
+                    aria-label="Share on WhatsApp"
+                    style={{ background: '#DCFCE7', border: '1px solid #BBF7D0', width: '40px', height: '40px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#15803D', textDecoration: 'none', flexShrink: 0 }}
                   >
-                    <i className="fab fa-whatsapp" style={{ fontSize: '0.9rem' }}></i>
+                    <i className="fab fa-whatsapp" style={{ fontSize: '1rem' }}></i>
                   </a>
 
                   <button
-                    onClick={() => handleOpenEdit(post)}
-                    title="Edit Post in Studio"
-                    style={{ background: '#EFF6FF', border: '1px solid #DBEAFE', width: '32px', height: '32px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563EB', cursor: 'pointer' }}
-                  >
-                    <i className="fas fa-pen-to-square" style={{ fontSize: '0.8rem' }}></i>
-                  </button>
-
-                  <button
+                    type="button"
                     onClick={() => handleDeletePost(post.id)}
                     title="Delete Post"
-                    style={{ background: '#FEF2F2', border: '1px solid #FECACA', width: '32px', height: '32px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#DC2626', cursor: 'pointer' }}
+                    aria-label="Delete Post"
+                    style={{ background: '#FEF2F2', border: '1px solid #FECACA', width: '40px', height: '40px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#DC2626', cursor: 'pointer', flexShrink: 0 }}
                   >
-                    <i className="fas fa-trash-can" style={{ fontSize: '0.8rem' }}></i>
+                    <i className="fas fa-trash-can" style={{ fontSize: '0.85rem' }}></i>
                   </button>
                 </div>
               </div>
@@ -1220,86 +1479,114 @@ const BlogManager = () => {
 
       {/* FULL-FEATURED BLOGGER COMPOSER & EDIT STUDIO MODAL */}
       {isEditorOpen && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0, 0, 0, 0.75)',
-          backdropFilter: 'blur(5px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          padding: '1.25rem'
-        }}>
-          <div style={{
-            background: '#FFFFFF',
-            borderRadius: '20px',
-            width: '100%',
-            maxWidth: '1200px',
-            height: '92vh',
+        <div
+          className="blog-studio-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.75)',
+            backdropFilter: 'blur(5px)',
             display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            boxShadow: '0 25px 60px rgba(0, 0, 0, 0.4)'
-          }}>
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100000,
+            padding: isMobile ? 0 : '1.25rem'
+          }}
+        >
+          <div
+            className="blog-studio-modal"
+            style={{
+              background: '#FFFFFF',
+              borderRadius: isMobile ? 0 : '20px',
+              width: '100%',
+              maxWidth: isMobile ? '100%' : '1200px',
+              height: isMobile ? '100dvh' : '92vh',
+              maxHeight: isMobile ? '100dvh' : '92vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.4)'
+            }}
+          >
             
             {/* Studio Top Header */}
             <div style={{
-              padding: '1.15rem 1.75rem',
+              padding: isMobile ? '0.75rem 0.95rem' : '1.15rem 1.75rem',
               background: '#09090B',
               color: '#FFFFFF',
               display: 'flex',
-              alignItems: 'center',
+              flexDirection: isMobile ? 'column' : 'row',
+              alignItems: isMobile ? 'stretch' : 'center',
               justifyContent: 'space-between',
-              borderBottom: '1px solid #27272A'
+              gap: isMobile ? '0.65rem' : '1rem',
+              borderBottom: '1px solid #27272A',
+              flexShrink: 0
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#2563EB', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF', fontSize: '1rem' }}>
-                  <i className="fas fa-feather-pointed"></i>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <div style={{ width: isMobile ? '32px' : '36px', height: isMobile ? '32px' : '36px', borderRadius: '10px', background: '#2563EB', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF', fontSize: isMobile ? '0.9rem' : '1rem', flexShrink: 0 }}>
+                    <i className="fas fa-feather-pointed"></i>
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ margin: 0, fontSize: isMobile ? '0.98rem' : '1.15rem', fontWeight: 900, fontFamily: 'Outfit, sans-serif', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {editingPost ? (isMobile ? 'Edit Article' : 'Edit Blog Article / Manual') : (isMobile ? 'New Article' : 'Compose New Article & Manual')}
+                    </h2>
+                    <span style={{ fontSize: '0.72rem', color: '#A1A1AA' }}>
+                      {stats.words} words • {stats.readTime}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, fontFamily: 'Outfit, sans-serif' }}>
-                    {editingPost ? 'Edit Blog Article / Manual' : 'Compose New Article & Manual'}
-                  </h2>
-                  <span style={{ fontSize: '0.74rem', color: '#A1A1AA' }}>
-                    {stats.words} words • {stats.readTime}
-                  </span>
-                </div>
+
+                {isMobile && (
+                  <button
+                    type="button"
+                    aria-label="Close editor"
+                    onClick={() => setIsEditorOpen(false)}
+                    style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '10px', color: '#E4E4E7', width: '38px', height: '38px', fontSize: '1.1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
 
               {/* View Mode Toggle & Close */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{ display: 'flex', background: '#18181B', borderRadius: '8px', padding: '3px', border: '1px solid #27272A' }}>
+                <div style={{ display: 'flex', flex: isMobile ? 1 : 'initial', background: '#18181B', borderRadius: '10px', padding: '3px', border: '1px solid #27272A' }}>
                   <button
                     type="button"
                     onClick={() => setEditorMode('write')}
-                    style={{ padding: '0.35rem 0.75rem', borderRadius: '6px', border: 'none', background: editorMode === 'write' ? '#2563EB' : 'transparent', color: '#FFFFFF', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                    style={{ flex: isMobile ? 1 : 'initial', minHeight: isMobile ? '36px' : 'auto', padding: '0.35rem 0.75rem', borderRadius: '7px', border: 'none', background: editorMode === 'write' ? '#2563EB' : 'transparent', color: '#FFFFFF', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
                   >
-                    <i className="fas fa-pen" style={{ marginRight: '4px' }}></i> Write
+                    <i className="fas fa-pen"></i> Write
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorMode('split')}
-                    style={{ padding: '0.35rem 0.75rem', borderRadius: '6px', border: 'none', background: editorMode === 'split' ? '#2563EB' : 'transparent', color: '#FFFFFF', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    <i className="fas fa-columns" style={{ marginRight: '4px' }}></i> Split View
-                  </button>
+                  {!isMobile && (
+                    <button
+                      type="button"
+                      onClick={() => setEditorMode('split')}
+                      style={{ padding: '0.35rem 0.75rem', borderRadius: '7px', border: 'none', background: editorMode === 'split' ? '#2563EB' : 'transparent', color: '#FFFFFF', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                    >
+                      <i className="fas fa-columns"></i> Split View
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setEditorMode('preview')}
-                    style={{ padding: '0.35rem 0.75rem', borderRadius: '6px', border: 'none', background: editorMode === 'preview' ? '#2563EB' : 'transparent', color: '#FFFFFF', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                    style={{ flex: isMobile ? 1 : 'initial', minHeight: isMobile ? '36px' : 'auto', padding: '0.35rem 0.75rem', borderRadius: '7px', border: 'none', background: editorMode === 'preview' ? '#2563EB' : 'transparent', color: '#FFFFFF', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
                   >
-                    <i className="fas fa-eye" style={{ marginRight: '4px' }}></i> Live Preview
+                    <i className="fas fa-eye"></i> Live Preview
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setIsEditorOpen(false)}
-                  style={{ background: 'transparent', border: 'none', color: '#A1A1AA', fontSize: '1.4rem', cursor: 'pointer', marginLeft: '6px' }}
-                >
-                  ✕
-                </button>
+                {!isMobile && (
+                  <button
+                    type="button"
+                    aria-label="Close editor"
+                    onClick={() => setIsEditorOpen(false)}
+                    style={{ background: 'transparent', border: 'none', color: '#A1A1AA', fontSize: '1.4rem', cursor: 'pointer', marginLeft: '6px' }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1308,27 +1595,29 @@ const BlogManager = () => {
               
               {/* Left Column: Metadata & Write Area */}
               <div style={{
-                flex: editorMode === 'preview' ? 0 : editorMode === 'write' ? 1 : 1,
+                flex: editorMode === 'preview' ? 0 : 1,
                 display: editorMode === 'preview' ? 'none' : 'flex',
                 flexDirection: 'column',
-                borderRight: editorMode === 'split' ? '1px solid #E2E8F0' : 'none',
+                borderRight: !isMobile && editorMode === 'split' ? '1px solid #E2E8F0' : 'none',
                 overflowY: 'auto',
-                padding: '1.5rem',
-                gap: '1.25rem'
+                WebkitOverflowScrolling: 'touch',
+                padding: isMobile ? '0.95rem' : '1.5rem',
+                gap: isMobile ? '0.95rem' : '1.25rem',
+                minWidth: 0
               }}>
                 
                 {/* 1-Click Templates Bar */}
-                <div style={{ background: '#F8FAFC', padding: '0.85rem 1rem', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', marginBottom: '6px' }}>
-                    ⚡ 1-Click Blogger Starter Templates:
+                <div style={{ background: '#F8FAFC', padding: isMobile ? '0.7rem 0.85rem' : '0.85rem 1rem', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', marginBottom: '6px' }}>
+                    ⚡ 1-Click Starter Templates:
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  <div className="blog-templates-strip" style={{ display: 'flex', flexWrap: isMobile ? 'nowrap' : 'wrap', overflowX: isMobile ? 'auto' : 'visible', WebkitOverflowScrolling: 'touch', gap: '6px', paddingBottom: isMobile ? '2px' : 0 }}>
                     {PRESET_TEMPLATES.map(t => (
                       <button
                         key={t.id}
                         type="button"
                         onClick={() => applyTemplate(t)}
-                        style={{ padding: '0.35rem 0.65rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', color: '#1E293B' }}
+                        style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.4rem 0.75rem' : '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', color: '#1E293B', whiteSpace: 'nowrap' }}
                       >
                         {t.name}
                       </button>
@@ -1336,7 +1625,7 @@ const BlogManager = () => {
                   </div>
                 </div>
 
-                {/* Title & Slug */}
+                {/* Title */}
                 <div>
                   <label style={{ display: 'block', fontWeight: 800, fontSize: '0.82rem', color: '#09090B', marginBottom: '0.35rem' }}>
                     Article Title *
@@ -1346,220 +1635,358 @@ const BlogManager = () => {
                     placeholder="e.g. GES Directive: 30% Continuous Assessment & 70% Terminal Exam Policy"
                     value={formData.title}
                     onChange={handleTitleChange}
-                    style={{ width: '100%', padding: '0.75rem 0.85rem', borderRadius: '10px', border: '1.5px solid #CBD5E1', fontSize: '1rem', fontWeight: 800 }}
+                    style={{ width: '100%', minHeight: '44px', padding: '0.7rem 0.85rem', borderRadius: '10px', border: '1.5px solid #CBD5E1', fontSize: isMobile ? '16px' : '1rem', fontWeight: 800, boxSizing: 'border-box' }}
                   />
-                </div>
-
-                {/* Metadata Row: Category, Role, Badge */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.85rem' }}>
-                  <div>
-                    <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#475569', marginBottom: '0.3rem' }}>
-                      Category
-                    </label>
-                    <select
-                      value={formData.category}
-                      onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.82rem', fontWeight: 600 }}
-                    >
-                      {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#475569', marginBottom: '0.3rem' }}>
-                      Target Role
-                    </label>
-                    <select
-                      value={formData.target_role}
-                      onChange={(e) => setFormData({ ...formData, target_role: e.target.value })}
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.82rem', fontWeight: 600 }}
-                    >
-                      {TARGET_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#475569', marginBottom: '0.3rem' }}>
-                      Pill Badge Tag
-                    </label>
-                    <select
-                      value={formData.featured_badge}
-                      onChange={(e) => setFormData({ ...formData, featured_badge: e.target.value })}
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.82rem', fontWeight: 600 }}
-                    >
-                      {BADGES.map(b => <option key={b} value={b}>{b}</option>)}
-                    </select>
-                  </div>
                 </div>
 
                 {/* Summary / Excerpt */}
                 <div>
                   <label style={{ display: 'block', fontWeight: 800, fontSize: '0.78rem', color: '#09090B', marginBottom: '0.3rem' }}>
-                    Executive Summary / Excerpt (1-2 sentences for search &amp; previews)
+                    Executive Summary / Excerpt
                   </label>
                   <textarea
                     rows={2}
                     value={formData.summary}
                     onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
                     placeholder="Short plain-English summary of what this directive or manual accomplishes..."
-                    style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.84rem', lineHeight: 1.45, fontFamily: 'inherit' }}
+                    style={{ width: '100%', padding: '0.65rem 0.8rem', borderRadius: '10px', border: '1.5px solid #CBD5E1', fontSize: isMobile ? '16px' : '0.84rem', lineHeight: 1.45, fontFamily: 'inherit', boxSizing: 'border-box' }}
                   />
                 </div>
 
-                {/* Interactive Tags & Topic Classification */}
-                <div style={{ background: '#F8FAFC', padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
-                  <label style={{ display: 'block', fontWeight: 800, fontSize: '0.78rem', color: '#09090B', marginBottom: '0.35rem' }}>
-                    Tags &amp; Topic Classifications
-                  </label>
-                  
-                  {/* Current Tags Pill List */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '0.5rem' }}>
-                    {(formData.tags || []).map((tag, idx) => (
-                      <span
-                        key={idx}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          background: '#EFF6FF',
-                          color: '#2563EB',
-                          border: '1px solid #BFDBFE',
-                          padding: '0.2rem 0.6rem',
-                          borderRadius: '999px',
-                          fontSize: '0.76rem',
-                          fontWeight: 800
-                        }}
-                      >
-                        #{tag}
+                {/* Mobile Collapsible Settings Toggle */}
+                {isMobile && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSettingsOpen(prev => !prev)}
+                    style={{
+                      width: '100%',
+                      minHeight: '46px',
+                      padding: '0.65rem 0.9rem',
+                      borderRadius: '12px',
+                      border: '1.5px solid #E2E8F0',
+                      background: mobileSettingsOpen ? '#EFF6FF' : '#F8FAFC',
+                      color: '#0F172A',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <i className="fas fa-sliders" style={{ color: '#2563EB' }}></i>
+                        <span>Post Settings, Tags &amp; Cover</span>
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {formData.category} • {formData.target_role} • {(formData.tags || []).length} tags
+                      </div>
+                    </div>
+                    <i className={`fas fa-chevron-${mobileSettingsOpen ? 'up' : 'down'}`} style={{ color: '#64748B', flexShrink: 0 }}></i>
+                  </button>
+                )}
+
+                {/* Metadata, Tags & Cover Section (Always open on desktop; collapsible on mobile) */}
+                {(!isMobile || mobileSettingsOpen) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '0.9rem' : '1.15rem', ...(isMobile ? { background: '#F8FAFC', padding: '0.9rem', borderRadius: '12px', border: '1px solid #E2E8F0' } : {}) }}>
+                    {/* Metadata Row: Category, Role, Badge */}
+                    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.8rem' }}>
+                      <div>
+                        <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#475569', marginBottom: '0.3rem' }}>
+                          Category
+                        </label>
+                        <select
+                          value={formData.category}
+                          onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                          style={{ width: '100%', minHeight: '42px', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: isMobile ? '15px' : '0.82rem', fontWeight: 600, background: '#FFFFFF' }}
+                        >
+                          {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#475569', marginBottom: '0.3rem' }}>
+                          Target Role
+                        </label>
+                        <select
+                          value={formData.target_role}
+                          onChange={(e) => setFormData({ ...formData, target_role: e.target.value })}
+                          style={{ width: '100%', minHeight: '42px', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: isMobile ? '15px' : '0.82rem', fontWeight: 600, background: '#FFFFFF' }}
+                        >
+                          {TARGET_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#475569', marginBottom: '0.3rem' }}>
+                          Pill Badge Tag
+                        </label>
+                        <select
+                          value={formData.featured_badge}
+                          onChange={(e) => setFormData({ ...formData, featured_badge: e.target.value })}
+                          style={{ width: '100%', minHeight: '42px', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: isMobile ? '15px' : '0.82rem', fontWeight: 600, background: '#FFFFFF' }}
+                        >
+                          {BADGES.map(b => <option key={b} value={b}>{b}</option>)}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Interactive Tags & Topic Classification */}
+                    <div style={{ background: isMobile ? '#FFFFFF' : '#F8FAFC', padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                      <label style={{ display: 'block', fontWeight: 800, fontSize: '0.78rem', color: '#09090B', marginBottom: '0.35rem' }}>
+                        Tags &amp; Topic Classifications
+                      </label>
+                      
+                      {/* Current Tags Pill List */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '0.5rem' }}>
+                        {(formData.tags || []).map((tag, idx) => (
+                          <span
+                            key={idx}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              background: '#EFF6FF',
+                              color: '#2563EB',
+                              border: '1px solid #BFDBFE',
+                              padding: '0.25rem 0.65rem',
+                              borderRadius: '999px',
+                              fontSize: '0.76rem',
+                              fontWeight: 800
+                            }}
+                          >
+                            #{tag}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTag(idx)}
+                              style={{ background: 'transparent', border: 'none', color: '#2563EB', cursor: 'pointer', padding: '2px', fontSize: '0.78rem', fontWeight: 900 }}
+                            >
+                              ✕
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+
+                      {/* Input Box for New Tag */}
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input
+                          type="text"
+                          placeholder="Type a tag and press Enter..."
+                          value={tagInput}
+                          onChange={(e) => setTagInput(e.target.value)}
+                          onKeyDown={handleTagKeyDown}
+                          style={{ flex: 1, minHeight: '40px', minWidth: 0, padding: '0.45rem 0.75rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: isMobile ? '16px' : '0.8rem' }}
+                        />
                         <button
                           type="button"
-                          onClick={() => handleRemoveTag(idx)}
-                          style={{ background: 'transparent', border: 'none', color: '#2563EB', cursor: 'pointer', padding: 0, fontSize: '0.75rem', fontWeight: 900 }}
+                          onClick={() => handleAddTag(tagInput)}
+                          style={{ minHeight: '40px', padding: '0.45rem 0.9rem', borderRadius: '8px', background: '#2563EB', color: '#FFFFFF', border: 'none', fontSize: '0.78rem', fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
                         >
-                          ✕
+                          + Add
                         </button>
-                      </span>
-                    ))}
-                  </div>
+                      </div>
 
-                  {/* Input Box for New Tag */}
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <input
-                      type="text"
-                      placeholder="Type a tag (e.g. BECE, Continuous Assessment) and press Enter or comma..."
-                      value={tagInput}
-                      onChange={(e) => setTagInput(e.target.value)}
-                      onKeyDown={handleTagKeyDown}
-                      style={{ flex: 1, padding: '0.45rem 0.75rem', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '0.8rem' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleAddTag(tagInput)}
-                      style={{ padding: '0.45rem 0.9rem', borderRadius: '6px', background: '#2563EB', color: '#FFFFFF', border: 'none', fontSize: '0.78rem', fontWeight: 800, cursor: 'pointer' }}
-                    >
-                      + Add Tag
-                    </button>
-                  </div>
+                      {/* Suggested Popular Tags */}
+                      <div style={{ marginTop: '0.55rem', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.7rem', color: '#64748B', fontWeight: 700 }}>Popular:</span>
+                        {['BECE', 'ContinuousAssessment', 'Curriculum', 'Timetable', 'GES', 'SchoolManagement', 'TeacherCPD', 'ReportCards'].map(pop => (
+                          <button
+                            key={pop}
+                            type="button"
+                            onClick={() => handleAddTag(pop)}
+                            style={{ background: '#FFFFFF', border: '1px dashed #CBD5E1', padding: '0.25rem 0.5rem', borderRadius: '6px', fontSize: '0.72rem', color: '#475569', cursor: 'pointer' }}
+                          >
+                            + #{pop}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                  {/* Suggested Popular Tags */}
-                  <div style={{ marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.7rem', color: '#64748B', fontWeight: 700 }}>Popular:</span>
-                    {['BECE', 'ContinuousAssessment', 'Curriculum', 'Timetable', 'GES', 'SchoolManagement', 'TeacherCPD', 'ReportCards'].map(pop => (
-                      <button
-                        key={pop}
-                        type="button"
-                        onClick={() => handleAddTag(pop)}
-                        style={{ background: '#FFFFFF', border: '1px dashed #CBD5E1', padding: '0.15rem 0.45rem', borderRadius: '4px', fontSize: '0.7rem', color: '#475569', cursor: 'pointer' }}
-                      >
-                        + #{pop}
-                      </button>
-                    ))}
+                    {/* Cover Image & URL Slug */}
+                    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', background: isMobile ? '#FFFFFF' : '#F8FAFC', padding: '0.9rem', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem', gap: '8px', flexWrap: 'wrap' }}>
+                          <label style={{ fontWeight: 800, fontSize: '0.76rem', color: '#09090B' }}>
+                            Cover Photo (WebP Cloud URL)
+                          </label>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <label style={{ fontSize: '0.74rem', color: '#FFFFFF', fontWeight: 800, cursor: uploadingCover ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '0.3rem 0.65rem', background: uploadingCover ? '#64748B' : '#0284C7', borderRadius: '7px' }}>
+                              <i className={`fas ${uploadingCover ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
+                              <span>{uploadingCover ? 'Uploading...' : 'Upload Photo'}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={uploadingCover}
+                                onChange={handleCoverImageUpload}
+                                style={{ display: 'none' }}
+                              />
+                            </label>
+                            {formData.cover_image && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData(prev => ({ ...prev, cover_image: '' }));
+                                  setCoverUploadMeta(null);
+                                  setCoverUploadError('');
+                                }}
+                                style={{ fontSize: '0.72rem', color: '#DC2626', fontWeight: 800, background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: '7px', padding: '0.3rem 0.55rem', cursor: 'pointer' }}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          placeholder="Upload from device above or paste image URL..."
+                          value={formData.cover_image}
+                          onChange={(e) => {
+                            setCoverUploadError('');
+                            setFormData({ ...formData, cover_image: e.target.value });
+                          }}
+                          style={{ width: '100%', minHeight: '42px', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: isMobile ? '16px' : '0.82rem', boxSizing: 'border-box' }}
+                        />
+
+                        {coverUploadMeta && (
+                          <div style={{ marginTop: '0.4rem', fontSize: '0.72rem', fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <i className="fas fa-circle-check"></i>
+                            <span>Optimized {coverUploadMeta.originalSizeKB} KB → {coverUploadMeta.sizeKB} KB {coverUploadMeta.extension.toUpperCase()} • Hosted</span>
+                          </div>
+                        )}
+
+                        {coverUploadError && (
+                          <div style={{ marginTop: '0.4rem', fontSize: '0.74rem', fontWeight: 700, color: '#DC2626', background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: '6px', padding: '0.4rem 0.6rem' }}>
+                            <i className="fas fa-triangle-exclamation" style={{ marginRight: '5px' }}></i>
+                            {coverUploadError}
+                          </div>
+                        )}
+
+                        {formData.cover_image && !/^data:image\//i.test(formData.cover_image) && (
+                          <div style={{ marginTop: '0.55rem', borderRadius: '10px', overflow: 'hidden', border: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                            <img
+                              src={normalizeImageUrl(formData.cover_image)}
+                              alt="Cover preview"
+                              style={{ width: '100%', maxHeight: '130px', objectFit: 'cover', display: 'block' }}
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#09090B', marginBottom: '0.4rem' }}>
+                          Public URL Slug
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.slug}
+                          onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
+                          style={{ width: '100%', minHeight: '42px', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: isMobile ? '15px' : '0.82rem', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Rich Markdown Formatting Toolbar */}
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                    <label style={{ fontWeight: 800, fontSize: '0.78rem', color: '#09090B' }}>
-                      Article Body (Markdown Supported)
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem', gap: '8px', flexWrap: 'wrap' }}>
+                    <label style={{ fontWeight: 800, fontSize: '0.8rem', color: '#09090B' }}>
+                      Article Body (Markdown)
                     </label>
-                    <span style={{ fontSize: '0.72rem', color: '#64748B' }}>
-                      Supports H1-H3, lists, tables, alerts, and official links
+                    <span style={{ fontSize: '0.7rem', color: '#64748B' }}>
+                      {isMobile ? 'Swipe toolbar →' : 'Supports H1-H3, lists, tables, alerts, and official links'}
                     </span>
                   </div>
 
-                  {/* The Toolbar */}
-                  <div style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '4px',
-                    padding: '0.5rem',
-                    background: '#F1F5F9',
-                    borderRadius: '10px 10px 0 0',
-                    border: '1px solid #CBD5E1',
-                    borderBottom: 'none'
-                  }}>
-                    <button type="button" title="Heading 1" onClick={() => insertMarkdown('# ', '', 'Main Heading')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer' }}>H1</button>
-                    <button type="button" title="Heading 2" onClick={() => insertMarkdown('## ', '', 'Section Heading')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer' }}>H2</button>
-                    <button type="button" title="Heading 3" onClick={() => insertMarkdown('### ', '', 'Subsection')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer' }}>H3</button>
+                  {/* The Toolbar — Sticky & Horizontally Swipeable on Mobile */}
+                  <div
+                    className="blog-md-toolbar"
+                    style={{
+                      display: 'flex',
+                      flexWrap: isMobile ? 'nowrap' : 'wrap',
+                      overflowX: isMobile ? 'auto' : 'visible',
+                      WebkitOverflowScrolling: 'touch',
+                      position: isMobile ? 'sticky' : 'static',
+                      top: isMobile ? '-0.95rem' : 'auto',
+                      zIndex: 10,
+                      gap: isMobile ? '6px' : '4px',
+                      padding: isMobile ? '0.5rem 0.55rem' : '0.5rem',
+                      background: '#F1F5F9',
+                      borderRadius: '10px 10px 0 0',
+                      border: '1.5px solid #CBD5E1',
+                      borderBottom: 'none',
+                      alignItems: 'center'
+                    }}
+                  >
+                    <button type="button" title="Heading 1" onClick={() => insertMarkdown('# ', '', 'Main Heading')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}>H1</button>
+                    <button type="button" title="Heading 2" onClick={() => insertMarkdown('## ', '', 'Section Heading')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}>H2</button>
+                    <button type="button" title="Heading 3" onClick={() => insertMarkdown('### ', '', 'Subsection')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}>H3</button>
                     
-                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 3px' }} />
+                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 2px', flexShrink: 0 }} />
 
-                    <button type="button" title="Bold Text" onClick={() => insertMarkdown('**', '**', 'bold text')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer' }}><strong>B</strong></button>
-                    <button type="button" title="Italic Text" onClick={() => insertMarkdown('*', '*', 'italic text')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontStyle: 'italic', fontSize: '0.75rem', cursor: 'pointer' }}><em>I</em></button>
-                    <button type="button" title="Inline Code" onClick={() => insertMarkdown('`', '`', 'code')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontFamily: 'monospace', fontSize: '0.75rem', cursor: 'pointer' }}>&lt;/&gt;</button>
+                    <button type="button" title="Bold Text" onClick={() => insertMarkdown('**', '**', 'bold text')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}><strong>B</strong></button>
+                    <button type="button" title="Italic Text" onClick={() => insertMarkdown('*', '*', 'italic text')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontStyle: 'italic', fontSize: '0.76rem', cursor: 'pointer' }}><em>I</em></button>
+                    <button type="button" title="Inline Code" onClick={() => insertMarkdown('`', '`', 'code')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontFamily: 'monospace', fontSize: '0.76rem', cursor: 'pointer' }}>&lt;/&gt;</button>
 
-                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 3px' }} />
+                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 2px', flexShrink: 0 }} />
 
-                    <button type="button" title="Numbered Step" onClick={() => insertMarkdown('Step 1. ', '', 'Action instruction')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>1. Step</button>
-                    <button type="button" title="Bullet Point" onClick={() => insertMarkdown('- ', '', 'Bullet item')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>• List</button>
+                    <button type="button" title="Numbered Step" onClick={() => insertMarkdown('Step 1. ', '', 'Action instruction')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>1. Step</button>
+                    <button type="button" title="Bullet Point" onClick={() => insertMarkdown('- ', '', 'Bullet item')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>• List</button>
 
-                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 3px' }} />
+                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 2px', flexShrink: 0 }} />
 
-                    <button type="button" title="Info Alert Box" onClick={() => insertMarkdown('> **Important:** ', '', 'Alert message text here')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1E40AF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Info Box</button>
-                    <button type="button" title="Warning Box" onClick={() => insertMarkdown('> **Warning:** ', '', 'Compliance warning text here')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#991B1B', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Warning Box</button>
-                    <button type="button" title="Tip Box" onClick={() => insertMarkdown('> **Pro Tip:** ', '', 'Helpful tip text here')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #A7F3D0', background: '#ECFDF5', color: '#065F46', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Tip Box</button>
-
-                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 3px' }} />
-
-                    <button type="button" title="Table Generator" onClick={() => insertMarkdown('\n| Item | Description | Weight |\n| :--- | :--- | :---: |\n| Class Exercise | Formative Assessment | 10% |\n| Mid-Term Exam | Continuous Check | 20% |\n| Terminal Exam | Final Exam Score | 70% |\n', '', '')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Table</button>
-                    <button type="button" title="Insert Link" onClick={() => insertMarkdown('[', '](https://ges.gov.gh)', 'Read Official Notice')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Link</button>
-                    
-                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 3px' }} />
-
-                    {/* Image Insertion Buttons & Modal Trigger */}
+                    {/* Image Insertion Button */}
                     <button
                       type="button"
                       title="Upload or Insert Image with Full Alignment & Size Controls"
-                      onClick={() => setImageModalOpen(true)}
+                      onClick={() => {
+                        setImgUploadError('');
+                        setImgUploadMeta(null);
+                        setImageModalOpen(true);
+                      }}
                       style={{
+                        flexShrink: 0,
+                        minHeight: isMobile ? '36px' : 'auto',
                         padding: '0.35rem 0.75rem',
                         borderRadius: '6px',
                         border: '1.5px solid #0284C7',
                         background: 'linear-gradient(135deg, #0284C7, #0369A1)',
                         color: '#FFFFFF',
-                        fontSize: '0.78rem',
+                        fontSize: '0.76rem',
                         fontWeight: 800,
                         cursor: 'pointer',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '5px',
+                        whiteSpace: 'nowrap',
                         boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)'
                       }}
                     >
                       <i className="fas fa-image"></i>
-                      <span>+ Insert / Upload Image</span>
+                      <span>{isMobile ? 'Image' : '+ Insert / Upload Image'}</span>
                     </button>
 
-                    <button type="button" title="Insert Float Left Image" onClick={() => insertMarkdown('\n![Figure Caption | left | 320px](', ')\n', 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=800')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>📷 Left</button>
-                    <button type="button" title="Insert Float Right Image" onClick={() => insertMarkdown('\n![Figure Caption | right | 320px](', ')\n', 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=800')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>📷 Right</button>
-                    
-                    <button type="button" title="Official Source Box" onClick={() => insertMarkdown('\n---\n\n## 🏛️ Official Verification & Reference Document\n👉 **[View Original Directive on Ghana Education Service (Direct Page)](https://ges.gov.gh)**\n', '', '')} style={{ padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>🏛️ Official Box</button>
+                    <button type="button" title="Info Alert Box" onClick={() => insertMarkdown('> **Important:** ', '', 'Alert message text here')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1E40AF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Info Box</button>
+                    <button type="button" title="Warning Box" onClick={() => insertMarkdown('> **Warning:** ', '', 'Compliance warning text here')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#991B1B', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Warning</button>
+                    <button type="button" title="Tip Box" onClick={() => insertMarkdown('> **Pro Tip:** ', '', 'Helpful tip text here')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #A7F3D0', background: '#ECFDF5', color: '#065F46', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Tip Box</button>
+
+                    <div style={{ width: '1px', height: '20px', background: '#CBD5E1', margin: '0 2px', flexShrink: 0 }} />
+
+                    <button type="button" title="Table Generator" onClick={() => insertMarkdown('\n| Item | Description | Weight |\n| :--- | :--- | :---: |\n| Class Exercise | Formative Assessment | 10% |\n| Mid-Term Exam | Continuous Check | 20% |\n| Terminal Exam | Final Exam Score | 70% |\n', '', '')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Table</button>
+                    <button type="button" title="Insert Link" onClick={() => insertMarkdown('[', '](https://ges.gov.gh)', 'Read Official Notice')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Link</button>
+                    <button type="button" title="Insert Float Left Image" onClick={() => insertMarkdown('\n![Figure Caption | left | 320px](', ')\n', 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=800')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>📷 Left</button>
+                    <button type="button" title="Insert Float Right Image" onClick={() => insertMarkdown('\n![Figure Caption | right | 320px](', ')\n', 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=800')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>📷 Right</button>
+                    <button type="button" title="Official Source Box" onClick={() => insertMarkdown('\n---\n\n## 🏛️ Official Verification & Reference Document\n👉 **[View Original Directive on Ghana Education Service (Direct Page)](https://ges.gov.gh)**\n', '', '')} style={{ flexShrink: 0, minHeight: isMobile ? '36px' : 'auto', padding: isMobile ? '0.35rem 0.65rem' : '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>🏛️ Official Box</button>
                   </div>
 
                   <textarea
                     ref={textareaRef}
-                    rows={12}
+                    rows={isMobile ? 14 : 12}
                     value={formData.content}
                     onChange={(e) => setFormData({ ...formData, content: e.target.value })}
                     placeholder="Type or paste your article markdown here..."
@@ -1568,78 +1995,33 @@ const BlogManager = () => {
                       padding: '0.85rem',
                       borderRadius: '0 0 10px 10px',
                       border: '1.5px solid #CBD5E1',
-                      fontSize: '0.88rem',
-                      lineHeight: 1.55,
-                      fontFamily: 'monospace',
-                      minHeight: '220px'
+                      fontSize: isMobile ? '16px' : '0.88rem',
+                      lineHeight: 1.6,
+                      fontFamily: isMobile ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'monospace',
+                      minHeight: isMobile ? '260px' : '220px',
+                      boxSizing: 'border-box'
                     }}
                   />
                 </div>
 
-                {/* Additional Blogger Options (Cover Image, Broadcast Dispatch) */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', background: '#F8FAFC', padding: '1rem', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.3rem' }}>
-                      <label style={{ fontWeight: 800, fontSize: '0.76rem', color: '#09090B' }}>
-                        Cover Image URL (Optional)
-                      </label>
-                      <label style={{ fontSize: '0.72rem', color: '#0284C7', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <i className="fas fa-folder-open"></i>
-                        <span>Upload File</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (!file) return;
-                            const reader = new FileReader();
-                            reader.onload = (evt) => {
-                              setFormData(prev => ({ ...prev, cover_image: evt.target.result }));
-                            };
-                            reader.readAsDataURL(file);
-                          }}
-                          style={{ display: 'none' }}
-                        />
-                      </label>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="https://images.unsplash.com/..."
-                      value={formData.cover_image}
-                      onChange={(e) => setFormData({ ...formData, cover_image: e.target.value })}
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.82rem' }}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontWeight: 800, fontSize: '0.76rem', color: '#09090B', marginBottom: '0.3rem' }}>
-                      Public URL Slug
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.slug}
-                      onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
-                      style={{ width: '100%', padding: '0.55rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.82rem', fontFamily: 'monospace' }}
-                    />
-                  </div>
-                </div>
-
                 {/* Broadcast Checkbox & Status Toggle */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', borderTop: '1px solid #E2E8F0', paddingTop: '1rem' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', fontWeight: 700, color: '#09090B', cursor: 'pointer' }}>
+                <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', borderTop: '1px solid #E2E8F0', paddingTop: '1rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.84rem', fontWeight: 700, color: '#09090B', cursor: 'pointer', padding: isMobile ? '0.65rem 0.8rem' : 0, background: isMobile ? '#F8FAFC' : 'transparent', borderRadius: isMobile ? '10px' : 0, border: isMobile ? '1px solid #E2E8F0' : 'none' }}>
                     <input
                       type="checkbox"
                       checked={formData.dispatch_broadcast}
                       onChange={(e) => setFormData({ ...formData, dispatch_broadcast: e.target.checked })}
+                      style={{ width: '18px', height: '18px', flexShrink: 0 }}
                     />
-                    <span>Also dispatch top notification banner across school dashboards pointing to this article</span>
+                    <span>Dispatch top notification banner across school dashboards</span>
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', fontWeight: 700, color: '#09090B', cursor: 'pointer' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.84rem', fontWeight: 700, color: '#09090B', cursor: 'pointer', padding: isMobile ? '0.65rem 0.8rem' : 0, background: isMobile ? '#EFF6FF' : 'transparent', borderRadius: isMobile ? '10px' : 0, border: isMobile ? '1px solid #BFDBFE' : 'none' }}>
                     <input
                       type="checkbox"
                       checked={formData.is_published}
                       onChange={(e) => setFormData({ ...formData, is_published: e.target.checked })}
+                      style={{ width: '18px', height: '18px', flexShrink: 0 }}
                     />
                     <span>Publish Immediately (Make Live)</span>
                   </label>
@@ -1654,51 +2036,64 @@ const BlogManager = () => {
                 flexDirection: 'column',
                 background: '#FAFAFA',
                 overflowY: 'auto',
-                padding: '2rem 2.25rem'
+                WebkitOverflowScrolling: 'touch',
+                padding: isMobile ? '0.85rem' : '2rem 2.25rem',
+                minWidth: 0
               }}>
                 <div style={{
                   background: '#FFFFFF',
-                  borderRadius: '16px',
+                  borderRadius: isMobile ? '14px' : '16px',
                   border: '1px solid #E2E8F0',
-                  padding: '2.25rem',
+                  padding: isMobile ? '1.15rem 1rem' : '2.25rem',
                   boxShadow: '0 4px 20px rgba(0, 0, 0, 0.04)',
                   maxWidth: '750px',
                   margin: '0 auto',
-                  width: '100%'
+                  width: '100%',
+                  boxSizing: 'border-box'
                 }}>
                   {/* Preview Article Header */}
-                  <div style={{ borderBottom: '1px solid #E2E8F0', paddingBottom: '1.25rem', marginBottom: '1.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.65rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '0.74rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', border: '1px solid #DBEAFE' }}>
+                  <div style={{ borderBottom: '1px solid #E2E8F0', paddingBottom: '1.1rem', marginBottom: '1.25rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '0.65rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', border: '1px solid #DBEAFE' }}>
                         📁 {formData.category}
                       </span>
-                      <span style={{ fontSize: '0.74rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '6px', background: '#F5F3FF', color: '#7C3AED', border: '1px solid #EDE9FE' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '6px', background: '#F5F3FF', color: '#7C3AED', border: '1px solid #EDE9FE' }}>
                         🏷️ {formData.featured_badge}
                       </span>
-                      <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#64748B' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748B' }}>
                         🎯 For: {formData.target_role}
                       </span>
                     </div>
 
-                    <h1 style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.8rem', fontWeight: 900, color: '#09090B', margin: '0 0 0.75rem 0', lineHeight: 1.3 }}>
+                    <h1 style={{ fontFamily: 'Outfit, sans-serif', fontSize: isMobile ? '1.35rem' : '1.8rem', fontWeight: 900, color: '#09090B', margin: '0 0 0.7rem 0', lineHeight: 1.3 }}>
                       {formData.title || 'Untitled Article'}
                     </h1>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '0.78rem', color: '#64748B' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px 14px', fontSize: '0.76rem', color: '#64748B' }}>
                       <span><i className="fas fa-user-circle" style={{ marginRight: '4px', color: '#2563EB' }}></i>{formData.author}</span>
                       <span><i className="fas fa-clock" style={{ marginRight: '4px', color: '#2563EB' }}></i>{stats.readTime}</span>
                       <span><i className="fas fa-calendar" style={{ marginRight: '4px', color: '#2563EB' }}></i>{new Date().toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</span>
                     </div>
 
                     {formData.summary && (
-                      <div style={{ marginTop: '1rem', padding: '0.85rem 1rem', background: '#F8FAFC', borderRadius: '10px', borderLeft: '4px solid #2563EB', fontSize: '0.88rem', color: '#334155', fontStyle: 'italic', lineHeight: 1.55 }}>
+                      <div style={{ marginTop: '0.9rem', padding: '0.8rem 0.95rem', background: '#F8FAFC', borderRadius: '10px', borderLeft: '4px solid #2563EB', fontSize: '0.86rem', color: '#334155', fontStyle: 'italic', lineHeight: 1.55 }}>
                         {formData.summary}
+                      </div>
+                    )}
+
+                    {formData.cover_image && (
+                      <div style={{ marginTop: '1rem', borderRadius: '12px', overflow: 'hidden', border: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <img
+                          src={normalizeImageUrl(formData.cover_image)}
+                          alt={formData.title || 'Article cover'}
+                          style={{ width: '100%', maxHeight: isMobile ? '220px' : '320px', objectFit: 'cover', display: 'block' }}
+                        />
                       </div>
                     )}
                   </div>
 
                   {/* Preview Article Markdown Content */}
-                  <div>
+                  <div style={{ wordBreak: 'break-word' }}>
                     {renderMarkdown(formData.content)}
                   </div>
 
@@ -1714,8 +2109,8 @@ const BlogManager = () => {
                   )}
 
                   {/* Preview WhatsApp Share Bar */}
-                  <div style={{ marginTop: '2rem', paddingTop: '1.25rem', borderTop: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#475569' }}>
+                  <div style={{ marginTop: '1.75rem', paddingTop: '1.1rem', borderTop: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#475569' }}>
                       <i className="fas fa-share-nodes" style={{ marginRight: '5px', color: '#2563EB' }}></i>
                       Headline WhatsApp Share Preview:
                     </div>
@@ -1731,24 +2126,27 @@ const BlogManager = () => {
 
             {/* Studio Bottom Bar */}
             <div style={{
-              padding: '1rem 1.75rem',
+              padding: isMobile ? '0.75rem 0.95rem calc(0.75rem + env(safe-area-inset-bottom, 0px))' : '1rem 1.75rem',
               background: '#FFFFFF',
               borderTop: '1px solid #E2E8F0',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               flexWrap: 'wrap',
-              gap: '10px'
+              gap: '10px',
+              flexShrink: 0
             }}>
-              <div style={{ fontSize: '0.8rem', color: '#64748B' }}>
-                Article destination: <code>/blog/{formData.slug || 'slug'}</code>
-              </div>
+              {!isMobile && (
+                <div style={{ fontSize: '0.8rem', color: '#64748B' }}>
+                  Article destination: <code>/blog/{formData.slug || 'slug'}</code>
+                </div>
+              )}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: isMobile ? '100%' : 'auto' }}>
                 <button
                   type="button"
                   onClick={() => setIsEditorOpen(false)}
-                  style={{ padding: '0.65rem 1.25rem', borderRadius: '10px', background: '#F4F4F5', border: '1px solid #E4E4E7', fontWeight: 700, cursor: 'pointer' }}
+                  style={{ flex: isMobile ? 1 : 'initial', minHeight: '44px', padding: '0.65rem 1.15rem', borderRadius: '10px', background: '#F4F4F5', border: '1px solid #E4E4E7', color: '#27272A', fontWeight: 700, cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
@@ -1757,22 +2155,25 @@ const BlogManager = () => {
                   onClick={handleSavePost}
                   disabled={saving}
                   style={{
-                    padding: '0.65rem 1.75rem',
+                    flex: isMobile ? 2 : 'initial',
+                    minHeight: '44px',
+                    padding: isMobile ? '0.65rem 1.1rem' : '0.65rem 1.75rem',
                     borderRadius: '10px',
                     background: '#2563EB',
                     border: 'none',
                     color: '#FFFFFF',
                     fontWeight: 900,
-                    fontSize: '0.9rem',
+                    fontSize: isMobile ? '0.88rem' : '0.9rem',
                     cursor: saving ? 'not-allowed' : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                     gap: '8px',
                     boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)'
                   }}
                 >
                   <i className="fas fa-check"></i>
-                  <span>{saving ? 'Publishing...' : editingPost ? 'Update Post' : 'Publish to Blog & Manuals'}</span>
+                  <span>{saving ? 'Publishing...' : editingPost ? 'Update Post' : (isMobile ? 'Publish Post' : 'Publish to Blog & Manuals')}</span>
                 </button>
               </div>
             </div>
@@ -1784,100 +2185,127 @@ const BlogManager = () => {
       {/* 📷 IMAGE INSERTER & UPLOADER MODAL */}
       {imageModalOpen && (
         <div
+          className="blog-img-modal-overlay"
           style={{
             position: 'fixed',
             inset: 0,
             background: 'rgba(9, 9, 11, 0.75)',
             backdropFilter: 'blur(5px)',
             display: 'flex',
-            alignItems: 'center',
+            alignItems: isMobile ? 'flex-end' : 'center',
             justifyContent: 'center',
-            zIndex: 10000,
-            padding: '1rem'
+            zIndex: 100010,
+            padding: isMobile ? 0 : '1rem'
           }}
           onClick={() => setImageModalOpen(false)}
         >
           <div
+            className="blog-img-modal"
             style={{
               background: '#FFFFFF',
-              borderRadius: '20px',
+              borderRadius: isMobile ? '20px 20px 0 0' : '20px',
               width: '100%',
-              maxWidth: '560px',
-              padding: '1.75rem',
+              maxWidth: isMobile ? '100%' : '560px',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              padding: isMobile ? '1.2rem 1rem calc(1.2rem + env(safe-area-inset-bottom, 0px))' : '1.75rem',
               boxShadow: '0 25px 60px rgba(0, 0, 0, 0.35)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '1.25rem'
+              gap: isMobile ? '1rem' : '1.25rem',
+              boxSizing: 'border-box'
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #E2E8F0', paddingBottom: '0.85rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'linear-gradient(135deg, #0284C7, #0369A1)', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem' }}>
+                <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'linear-gradient(135deg, #0284C7, #0369A1)', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem', flexShrink: 0 }}>
                   <i className="fas fa-image"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#09090B' }}>
+                  <h3 style={{ margin: 0, fontSize: isMobile ? '1.05rem' : '1.15rem', fontWeight: 800, color: '#09090B' }}>
                     Insert Article Image
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748B' }}>
-                    Upload an image or paste a link and customize how it appears
+                  <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: '#64748B' }}>
+                    Upload a photo or paste a link and set alignment
                   </p>
                 </div>
               </div>
               <button
                 type="button"
+                aria-label="Close image modal"
                 onClick={() => setImageModalOpen(false)}
-                style={{ background: 'transparent', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: '#71717A' }}
+                style={{ background: '#F4F4F5', border: 'none', borderRadius: '8px', width: '36px', height: '36px', fontSize: '1.05rem', cursor: 'pointer', color: '#52525B', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
               >
                 ✕
               </button>
             </div>
 
             {/* Option A: Upload from Device */}
-            <div style={{ background: '#F8FAFC', border: '1.5px dashed #CBD5E1', borderRadius: '14px', padding: '1.1rem', textAlign: 'center' }}>
-              <i className="fas fa-cloud-arrow-up" style={{ fontSize: '1.8rem', color: '#0284C7', marginBottom: '0.4rem' }}></i>
-              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0F172A', marginBottom: '0.25rem' }}>
-                Upload from Computer / Device
+            <div style={{ background: '#F8FAFC', border: '1.5px dashed #CBD5E1', borderRadius: '14px', padding: '1rem', textAlign: 'center' }}>
+              <i className={`fas ${uploadingImg ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`} style={{ fontSize: '1.65rem', color: '#0284C7', marginBottom: '0.35rem' }}></i>
+              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0F172A', marginBottom: '0.2rem' }}>
+                Upload from Device (Auto-Optimized WebP)
               </div>
-              <p style={{ fontSize: '0.74rem', color: '#64748B', margin: '0 0 0.75rem 0' }}>
-                Select any PNG, JPG, JPEG, or WebP photo
+              <p style={{ fontSize: '0.74rem', color: '#64748B', margin: '0 0 0.7rem 0' }}>
+                Compressed to lightweight WebP &amp; hosted in cloud storage (no heavy base64)
               </p>
               <label style={{
                 display: 'inline-flex',
                 alignItems: 'center',
+                justifyContent: 'center',
                 gap: '6px',
-                padding: '0.45rem 1rem',
-                borderRadius: '8px',
-                background: '#0284C7',
+                minHeight: '42px',
+                padding: '0.5rem 1.15rem',
+                borderRadius: '10px',
+                background: uploadingImg ? '#64748B' : '#0284C7',
                 color: '#FFFFFF',
-                fontSize: '0.8rem',
+                fontSize: '0.84rem',
                 fontWeight: 700,
-                cursor: 'pointer'
+                cursor: uploadingImg ? 'wait' : 'pointer'
               }}>
-                <i className="fas fa-folder-open"></i>
-                <span>{uploadingImg ? 'Loading Image...' : 'Choose Local File'}</span>
+                <i className={`fas ${uploadingImg ? 'fa-spinner fa-spin' : 'fa-folder-open'}`}></i>
+                <span>{uploadingImg ? 'Optimizing & Uploading...' : 'Choose Photo'}</span>
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={uploadingImg}
                   onChange={handleImageFileUpload}
                   style={{ display: 'none' }}
                 />
               </label>
+
+              {imgUploadMeta && (
+                <div style={{ marginTop: '0.65rem', display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', borderRadius: '999px', padding: '0.25rem 0.75rem', fontSize: '0.73rem', fontWeight: 800 }}>
+                  <i className="fas fa-circle-check"></i>
+                  <span>{imgUploadMeta.originalSizeKB} KB → {imgUploadMeta.sizeKB} KB {imgUploadMeta.extension.toUpperCase()} • Hosted URL Ready</span>
+                </div>
+              )}
+
+              {imgUploadError && (
+                <div style={{ marginTop: '0.65rem', background: '#FEF2F2', color: '#DC2626', border: '1px solid #FECACA', borderRadius: '8px', padding: '0.55rem 0.75rem', fontSize: '0.76rem', fontWeight: 700, textAlign: 'left' }}>
+                  <i className="fas fa-triangle-exclamation" style={{ marginRight: '6px' }}></i>
+                  {imgUploadError}
+                </div>
+              )}
             </div>
 
             {/* Option B: Or Image URL */}
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#09090B', marginBottom: '0.35rem' }}>
-                Or Web Image URL
+                Hosted Image URL
               </label>
               <input
                 type="text"
                 value={imgModalData.url}
-                onChange={(e) => setImgModalData({ ...imgModalData, url: e.target.value })}
-                placeholder="https://example.com/photo.png"
-                style={{ width: '100%', padding: '0.65rem 0.8rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.84rem' }}
+                onChange={(e) => {
+                  setImgUploadError('');
+                  setImgModalData({ ...imgModalData, url: e.target.value });
+                }}
+                placeholder="https://example.com/photo.webp"
+                style={{ width: '100%', minHeight: '42px', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: isMobile ? '16px' : '0.84rem', boxSizing: 'border-box' }}
               />
             </div>
 
@@ -1891,12 +2319,12 @@ const BlogManager = () => {
                 value={imgModalData.caption}
                 onChange={(e) => setImgModalData({ ...imgModalData, caption: e.target.value })}
                 placeholder="e.g. Ghana Education Service Assessment Scoring Table"
-                style={{ width: '100%', padding: '0.65rem 0.8rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.84rem' }}
+                style={{ width: '100%', minHeight: '42px', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: isMobile ? '16px' : '0.84rem', boxSizing: 'border-box' }}
               />
             </div>
 
             {/* Alignment & Width Controls */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#09090B', marginBottom: '0.35rem' }}>
                   Alignment &amp; Flow
@@ -1904,7 +2332,7 @@ const BlogManager = () => {
                 <select
                   value={imgModalData.align}
                   onChange={(e) => setImgModalData({ ...imgModalData, align: e.target.value })}
-                  style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.82rem', fontWeight: 700, background: '#FFFFFF' }}
+                  style={{ width: '100%', minHeight: '42px', padding: '0.6rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: isMobile ? '15px' : '0.82rem', fontWeight: 700, background: '#FFFFFF' }}
                 >
                   <option value="center">🎯 Centered (Default)</option>
                   <option value="left">⬅️ Float Left (Text Wraps Right)</option>
@@ -1920,7 +2348,7 @@ const BlogManager = () => {
                 <select
                   value={imgModalData.width}
                   onChange={(e) => setImgModalData({ ...imgModalData, width: e.target.value })}
-                  style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.82rem', fontWeight: 700, background: '#FFFFFF' }}
+                  style={{ width: '100%', minHeight: '42px', padding: '0.6rem', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: isMobile ? '15px' : '0.82rem', fontWeight: 700, background: '#FFFFFF' }}
                 >
                   <option value="80%">80% Width (Standard)</option>
                   <option value="full">100% Full Width</option>
@@ -1942,34 +2370,38 @@ const BlogManager = () => {
             )}
 
             {/* Footer Actions */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid #E2E8F0', paddingTop: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid #E2E8F0', paddingTop: '0.9rem' }}>
               <button
                 type="button"
                 onClick={() => setImageModalOpen(false)}
-                style={{ padding: '0.6rem 1.15rem', borderRadius: '8px', background: '#F4F4F5', border: '1px solid #E4E4E7', fontWeight: 700, cursor: 'pointer' }}
+                style={{ flex: isMobile ? 1 : 'initial', minHeight: '44px', padding: '0.6rem 1.15rem', borderRadius: '10px', background: '#F4F4F5', border: '1px solid #E4E4E7', color: '#27272A', fontWeight: 700, cursor: 'pointer' }}
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={uploadingImg || !imgModalData.url.trim()}
                 onClick={handleConfirmInsertImage}
                 style={{
+                  flex: isMobile ? 2 : 'initial',
+                  minHeight: '44px',
                   padding: '0.6rem 1.4rem',
-                  borderRadius: '8px',
-                  background: 'linear-gradient(135deg, #0284C7, #0369A1)',
+                  borderRadius: '10px',
+                  background: uploadingImg || !imgModalData.url.trim() ? '#94A3B8' : 'linear-gradient(135deg, #0284C7, #0369A1)',
                   border: 'none',
                   color: '#FFFFFF',
                   fontWeight: 900,
                   fontSize: '0.88rem',
-                  cursor: 'pointer',
+                  cursor: uploadingImg || !imgModalData.url.trim() ? 'not-allowed' : 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
+                  justifyContent: 'center',
                   gap: '6px',
-                  boxShadow: '0 4px 14px rgba(2, 132, 199, 0.35)'
+                  boxShadow: uploadingImg || !imgModalData.url.trim() ? 'none' : '0 4px 14px rgba(2, 132, 199, 0.35)'
                 }}
               >
                 <i className="fas fa-check"></i>
-                <span>Insert Image into Article</span>
+                <span>{uploadingImg ? 'Uploading...' : 'Insert Image'}</span>
               </button>
             </div>
           </div>

@@ -29,11 +29,27 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     headers: {
       'x-app-name': 'labour-edu-report-system',
     },
-    // Use keepalive so long-running syncs don't drop on page transitions,
-    // and route network/HTTP errors into real-time system error tracker
+    // Use keepalive only for small non-storage requests (browsers hard-cap
+    // keepalive payloads at 64 KB and reject larger FormData/Blob uploads with
+    // "TypeError: Failed to fetch"), and route errors into systemErrorTracker.
     fetch: async (url, options = {}) => {
       try {
-        const res = await fetch(url, { ...options, keepalive: true });
+        const urlStr = typeof url === 'string' ? url : (url?.url || '');
+        const body = options?.body;
+        const isStorageRequest = urlStr.includes('/storage/v1/');
+        const isBinaryOrFormBody =
+          typeof FormData !== 'undefined' && body instanceof FormData ||
+          typeof Blob !== 'undefined' && body instanceof Blob ||
+          typeof ArrayBuffer !== 'undefined' && (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) ||
+          typeof ReadableStream !== 'undefined' && body instanceof ReadableStream;
+        const isLargeStringBody = typeof body === 'string' && body.length > 32768;
+
+        const fetchOptions = { ...options };
+        if (!isStorageRequest && !isBinaryOrFormBody && !isLargeStringBody) {
+          fetchOptions.keepalive = true;
+        }
+
+        const res = await fetch(url, fetchOptions);
         if (!res.ok && res.status >= 400) {
           try {
             const cloned = res.clone();
